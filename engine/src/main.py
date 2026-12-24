@@ -18,7 +18,6 @@ import json
 import os
 import socket
 import sqlite3
-import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -67,8 +66,9 @@ def health():
     return {"status": "ok"}
 
 
-def _exit_with_the_app():
-    sys.stdin.buffer.read()
+def _exit_with_the_app(app_pipe: int):
+    while os.read(app_pipe, 1024):
+        pass
     cancel.stop_all()
     os._exit(0)
 
@@ -90,6 +90,10 @@ def serve(repair: str = "") -> None:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     sock.listen(128)
-    threading.Thread(target=_exit_with_the_app, daemon=True).start()
+    # Wait on a copy of stdin, and leave an empty one in its place. On Windows, while a thread reads the standard input, a
+    # library that looks at it when it loads never returns, as those for predictions do.
+    app_pipe = os.dup(0)
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    threading.Thread(target=_exit_with_the_app, args=(app_pipe,), daemon=True).start()
     print(json.dumps({"port": sock.getsockname()[1]}), flush=True)
     uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False)).run(sockets=[sock])
