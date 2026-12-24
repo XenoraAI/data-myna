@@ -521,6 +521,20 @@ test("describe with AI goes to Business context", async () => {
   await context.click();
 });
 
+test("a menu that closes late does not take the keyboard from the question", async () => {
+  await nav("New question");
+  // As in a window that is covered or on a busy computer: what should happen at once happens a second later.
+  await page.evaluate(() => { const now = window.setTimeout; Object.assign(window, { now, setTimeout: (f: () => void, ms = 0, ...a: []) => now(f, ms || 1000, ...a) }); });
+  await page.getByRole("main").locator("button[aria-haspopup=menu]").first().click();
+  await page.getByRole("menuitem").first().click();
+  const question = page.getByLabel("Your question");
+  await question.fill("Revenue");
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { const w = window as unknown as { now: typeof setTimeout }; window.setTimeout = w.now; });
+  await expect(question).toBeFocused();
+  await question.fill("");
+});
+
 test("one question about two data sources", async () => {
   const csv = path.join(userData, "category_targets.csv");
   writeFileSync(csv, "category,target\nsports ,12000000\nOutdoor,5000000\nKITCHEN,7000000\nHome,2500000\nGarden,500000\n");

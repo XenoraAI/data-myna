@@ -145,6 +145,8 @@ export function Menu({ trigger, groups, align = "start", side }: { trigger: Reac
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align={align} side={side} sideOffset={6} collisionPadding={8}
+          // The focus goes back to the button, but never away from where the person went on in the meantime.
+          onCloseAutoFocus={(e) => { if (document.activeElement !== document.body) e.preventDefault(); }}
           className="appear z-50 max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] min-w-48 max-w-80 overflow-y-auto rounded-xl bg-panel p-1 shadow-pop">
           {groups.filter((g) => g.items.length).map((g, i) => (
             <DropdownMenu.Group key={i} className={cx(i > 0 && "mt-1 border-t pt-1")}>
