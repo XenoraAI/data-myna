@@ -30,6 +30,8 @@ const dirs: string[] = [];
 const folder = () => { const dir = mkdtempSync(path.join(tmpdir(), "datamyna-keys-")); dirs.push(dir); return dir; };
 
 const running = new Set<ChildProcess>();
+/** A wait that ends, and says for what it was. */
+const within = <T,>(wait: Promise<T>, what: string) => { let t: NodeJS.Timeout; return Promise.race([wait, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error(`Nothing for 40 seconds: ${what}`)), 40_000); })]).finally(() => clearTimeout(t)); };
 type Reply = { result?: { value?: unknown }; exceptionDetails?: unknown };
 /** The app, held by a debugger before its own code runs: `first` runs there. This also works in a packaged app. */
 async function launch(dir: string, first: string) {
@@ -39,26 +41,26 @@ async function launch(dir: string, first: string) {
   running.add(child);
   const gone = new Promise<number | null>((done) => child.once("exit", (c) => { running.delete(child); done(c); }));
   let log = "";
-  const url = await new Promise<string>((done, fail) => {
+  const url = await within(new Promise<string>((done, fail) => {
     child.stderr!.on("data", (d) => { log += d; const m = log.match(/ws:\/\/\S+/); if (m) done(m[0]); });
     void gone.then(() => fail(new Error(log)));
-  });
+  }), "the start of the app");
   const ws = new WebSocket(url);
-  await new Promise((done) => { ws.onopen = done; });
+  await within(new Promise((done) => { ws.onopen = done; }), "the debugger");
   let id = 0, paused = () => {};
   const wait = new Map<number, (r: Reply) => void>();
   const stopped = new Promise<void>((done) => { paused = done; });
   ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id) wait.get(m.id)?.(m.result ?? {}); if (m.method === "Debugger.paused") paused(); if (m.method === "Runtime.executionContextDestroyed") ws.close(); /* the app ends, and waits for this */ };
   const send = (method: string, params = {}) => new Promise<Reply>((done) => { wait.set(++id, done); ws.send(JSON.stringify({ id, method, params })); });
   const run = async (expression: string) => {
-    const r = await Promise.race([send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }), gone.then((): Reply => ({}))]);
+    const r = await within(Promise.race([send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }), gone.then((): Reply => ({}))]), expression.slice(0, 200));
     if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
     return r.result?.value;
   };
   await send("Runtime.enable");
   await send("Debugger.enable");
   await send("Runtime.runIfWaitingForDebugger");
-  await stopped;
+  await within(stopped, "the stop before the app's own code");
   await send("Runtime.evaluate", { expression: `globalThis.electron = process.getBuiltinModule("module").createRequire("/x.js")("electron"); ${first}` });
   await send("Debugger.disable");
   await send("Debugger.resume");

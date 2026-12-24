@@ -1,7 +1,7 @@
 # Releasing
 
 1. Set the new `version` in `package.json` ([semver](https://semver.org)), run `npm install --package-lock-only`, add the section to `CHANGELOG.md`, with the date, and write [the release notes](.github/release-notes.md).
-2. Merge that to `main` and wait until [CI](.github/workflows/ci.yml) has passed on that commit. A push to `main` releases nothing; it only builds the installers and tests them.
+2. Merge that to `main` and wait until [CI](.github/workflows/ci.yml) has passed on that commit. A push to `main` releases nothing; it only [builds the installers and tests them](.github/workflows/package.yml).
 3. In the **Actions** tab, open **Release**, choose **Run workflow** on `main` and tick **Make a draft release of this version**. The [release workflow](.github/workflows/release.yml) stops if CI did not pass on exactly this commit, or if the version has a tag already. Then it builds the installers for macOS (Apple silicon and Intel), Windows and Linux.
 4. Each build also walks through the packaged app. If one fails, there is no draft release: fix it, or start the failed job again.
 5. Open the draft under **Releases**, check that all installers are there, read the notes and publish it. GitHub makes the tag then.

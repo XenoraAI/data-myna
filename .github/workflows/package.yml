@@ -1,0 +1,59 @@
+name: Installers
+
+# Builds the installers on each system, keeps them with the run, and walks through the packaged app. It publishes nothing.
+# It runs on each push to main, so a problem shows before a release, and as a part of release.yml.
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # Each installer is built on its own system: PyInstaller cannot build the engine for another one.
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-latest, app: release/mac-arm64/DataMyna.app/Contents/MacOS/DataMyna }
+          - { name: macos-x64, os: macos-26-intel, app: release/mac/DataMyna.app/Contents/MacOS/DataMyna }
+          - { name: windows-x64, os: windows-latest, app: release/win-unpacked/DataMyna.exe }
+          # The oldest Ubuntu that GitHub offers: a program built on a newer one does not start on older systems.
+          - { name: linux-x64, os: ubuntu-22.04, app: release/linux-unpacked/datamyna, screen: xvfb-run -a }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: npm run setup
+      - run: npm run pack
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+            release/*.deb
+      - name: Walk through the packaged app # a Python module can be missing only there
+        run: ${{ matrix.screen }} npx playwright test
+        env:
+          DM_APP: ${{ github.workspace }}/${{ matrix.app }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: 'test-results-${{ matrix.name }}', path: test-results/, if-no-files-found: ignore, retention-days: 7 }
+      - name: What the page showed, as a note that everyone can read
+        if: failure()
+        shell: bash
+        run: |
+          for f in test-results/*/error-context.md; do
+            [ -f "$f" ] && echo "::error title=The page when the test failed::$(head -c 12000 "$f" | sed 's/%/%25/g' | awk '{ gsub(/\r/, ""); printf "%s%%0A", $0 }')"
+          done; true

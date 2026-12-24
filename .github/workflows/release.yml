@@ -1,17 +1,16 @@
 name: Release
 
-# A push to main only builds the installers and tests them, so a problem shows before a release. To release:
+# Nothing here starts by itself on a push to main; that only builds and tests the installers (package.yml). To release:
 # 1. Set a new `version` in package.json and merge it to main. Wait until CI has passed on that commit.
 # 2. Start this workflow by hand on main with "release" ticked, or push the tag vX.Y.Z of that commit.
 # 3. `prepare` stops unless CI passed on exactly this commit.
-# 4. `package` builds the installers on each system, keeps them with the run, and walks through the packaged app.
+# 4. `package` (package.yml) builds the installers on each system and walks through the packaged app.
 # 5. `draft` puts them all in one DRAFT release. A maintainer reviews and publishes it; the tag is made then, if it is not there.
 #
 # A manual run without "release" builds the installers and publishes nothing.
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -47,45 +46,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/may-release.mjs >> "$GITHUB_OUTPUT"
 
-  # Each installer is built on its own system: PyInstaller cannot build the engine for another one.
   package:
     needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: macos-arm64, os: macos-latest, app: release/mac-arm64/DataMyna.app/Contents/MacOS/DataMyna }
-          - { name: macos-x64, os: macos-26-intel, app: release/mac/DataMyna.app/Contents/MacOS/DataMyna }
-          - { name: windows-x64, os: windows-latest, app: release/win-unpacked/DataMyna.exe }
-          # The oldest Ubuntu that GitHub offers: a program built on a newer one does not start on older systems.
-          - { name: linux-x64, os: ubuntu-22.04, app: release/linux-unpacked/datamyna, screen: xvfb-run -a }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: 24, cache: npm }
-      - uses: actions/setup-python@v7
-        with: { python-version: "3.13" }
-      - run: npm run setup
-      - run: npm run pack
-      - uses: actions/upload-artifact@v7
-        with:
-          name: installers-${{ matrix.name }}
-          if-no-files-found: error
-          path: |
-            release/*.dmg
-            release/*.zip
-            release/*.exe
-            release/*.AppImage
-            release/*.deb
-      - name: Walk through the packaged app # a Python module can be missing only there
-        run: ${{ matrix.screen }} npx playwright test
-        env:
-          DM_APP: ${{ github.workspace }}/${{ matrix.app }}
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with: { name: 'test-results-${{ matrix.name }}', path: test-results/, if-no-files-found: ignore, retention-days: 7 }
+    uses: ./.github/workflows/package.yml
 
   draft:
     needs: [prepare, package]
@@ -97,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { path: installers, merge-multiple: true }
+        with: { pattern: installers-*, path: installers, merge-multiple: true }
       - name: Make the draft, or add the files to the release that was already made for this tag
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then gh release upload "$TAG" installers/* --clobber
