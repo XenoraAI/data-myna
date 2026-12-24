@@ -157,6 +157,27 @@ test("an answer that was cut says so", async () => {
   await expect(page.getByText(/^Only the first 5,000 rows are shown/)).toBeVisible();
 });
 
+test("leaving a chart that is still being drawn", async () => {
+  await nav("New question");
+  // As on a slow computer. A chart of thousands of points is then drawn in parts, over many frames.
+  await page.evaluate(() => {
+    const p = CanvasRenderingContext2D.prototype, { fill } = p;
+    Object.assign(window, { drawn: 0, fast: () => { p.fill = fill; } });
+    p.fill = function (this: CanvasRenderingContext2D, ...a: unknown[]) { (window as unknown as { drawn: number }).drawn++; for (const t = performance.now(); performance.now() - t < 1;); fill.apply(this, a as [Path2D]); };
+  });
+  const drawn = () => page.evaluate(() => (window as unknown as { drawn: number }).drawn);
+  await page.getByRole("complementary").getByRole("button", { name: "List every order" }).first().click();
+  await expect.poll(drawn).toBeGreaterThan(20);
+  await nav("New question");
+  await expect(page.locator("canvas")).toHaveCount(0);
+  const left = await drawn();
+  await page.waitForTimeout(300);
+  expect(await drawn()).toBe(left);
+  expect(left).toBeLessThan(5000); // it was not finished
+  await page.evaluate(() => (window as unknown as { fast: () => void }).fast());
+  expect(problems).toEqual([]);
+});
+
 test("stop a question", async () => {
   await nav("New question");
   await page.getByLabel("Your question").fill("slow one");

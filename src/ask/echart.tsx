@@ -68,6 +68,10 @@ export function EChart({
     return () => {
       ro.disconnect();
       mo.disconnect();
+      // A chart of thousands of points is drawn in parts, and dispose() does not stop the next part: it then fails on what is
+      // gone. Drawing nothing takes the place of the parts that are left.
+      chart.getZr().clear();
+      chart.getZr().refreshImmediately();
       chart.dispose();
     };
   }, [type, columns, rows, measure, onReady, forecast, currency, title, subtitle]);
