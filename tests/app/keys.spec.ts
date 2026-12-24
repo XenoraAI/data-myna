@@ -235,10 +235,11 @@ test("the app opens no message box: without a window, one blocks the whole app o
   for (const f of readdirSync(path.join(root, "electron"))) expect(readFileSync(path.join(root, "electron", f), "utf8"), f).not.toMatch(/showMessageBox|showErrorBox/);
 });
 
-test("the app can be quit while a message of its window is open", async () => {
+test("the app can be quit while something is attached to its window", async () => {
   const app = await use(folder());
   await app.see(READY);
-  // In one go and without waiting for a reply: if the message stopped the app, it would not come to the quit.
-  void app.run('setTimeout(() => electron.app.quit(), 1000); void electron.dialog.showMessageBox(electron.BrowserWindow.getAllWindows()[0], { message: "A test", buttons: ["OK"] })').catch(() => {});
+  // Attached as a message or the choice of a file would be, but with a page in it: on GitHub's Intel Mac every app stops as soon
+  // as it makes a message or a file window of macOS, also one of a few lines without our code.
+  void app.run('{ const { app, BrowserWindow } = electron, [parent] = BrowserWindow.getAllWindows(); parent.once("sheet-begin", () => setTimeout(() => app.quit(), 1000)); void new BrowserWindow({ parent, modal: true, width: 300, height: 200 }).loadURL("about:blank"); }').catch(() => {});
   await expect.poll(() => app.ended().then(() => true, () => false), { timeout: 30_000, message: "the app ends" }).toBe(true);
 });

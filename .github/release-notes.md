@@ -35,6 +35,7 @@ The installers are not signed with a paid certificate, so your system warns you 
 - An answer shows at most 5,000 rows. An export from the SQL Editor has all of them.
 - Questions about several sources work in Quick only, with up to 500,000 rows from each.
 - MongoDB can be read, not changed. Investigate and predictions do not work with it yet.
+- The version for Mac with Intel passed the automatic tests, but nobody has tried it on a real Intel Mac yet. If it stops when you choose or save a file, please open an issue.
 - The app does not look for new versions. Watch this page's releases to hear of them.
 
 Problems and ideas: [open an issue](https://github.com/XenoraAI/data-myna/issues/new/choose).
