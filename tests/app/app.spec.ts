@@ -47,13 +47,29 @@ const saveAs = (file: string) => app.evaluate(({ dialog }, f) => { dialog.showSa
 const questionsSent = async () => (await (await fetch("http://127.0.0.1:9999/seen")).json()).seen;
 const nav = (name: string) => page.getByRole("complementary").getByRole("button", { name }).first().click();
 
-test.describe.configure({ mode: "serial" });
-test.beforeAll(async () => {
+// The tests share one app and build on each other. After a failure the next one starts with a new app that has a model and the
+// sample data, so that one run shows more than its first failure. Those that need more from earlier tests may then fail, too.
+test.beforeAll(async ({}, info) => {
   mkdirSync(shots, { recursive: true });
   ai = spawn(python, [path.join(root, "engine/tests/fake_ai.py"), "9999"]);
   // Until it listens, macOS drops a connection to it without an answer.
   await Promise.race([once(ai.stdout!, "data"), once(ai, "exit").then(() => { throw new Error("The stand-in AI server did not start. Is port 9999 in use?"); })]);
   await open();
+  if (!info.workerIndex) return;
+  await page.getByRole("button", { name: "Add an API key" }).click();
+  const local = page.getByRole("listitem").filter({ hasText: "Local or custom server" });
+  await local.getByRole("button", { name: "Connect" }).click();
+  await local.getByLabel("Server address").fill("http://127.0.0.1:9999/v1");
+  await local.getByLabel("API key").fill("test-key");
+  await local.getByRole("button", { name: "Check and save" }).click();
+  await expect(local.getByText("Ready")).toBeVisible();
+  await nav("New question");
+  await page.getByRole("button", { name: "Try it with sample data" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+});
+test.afterEach(({}, info) => {
+  const log = path.join(userData, "data", "engine.log");
+  if (info.status !== info.expectedStatus && existsSync(log)) writeFileSync(info.outputPath("engine.log"), readFileSync(log));
 });
 test.afterAll(async () => {
   await app?.close();
@@ -202,7 +218,7 @@ test("SQL Editor: run, error, fix, save, chart", async () => {
   await expect(output).toContainText("xen42");
   await page.keyboard.type(process.platform === "win32" ? "(gci env:DM_*).Count" : 'echo "left:$(env | grep -c ^DM_)"');
   await page.keyboard.press("Enter");
-  await expect(output).toContainText(process.platform === "win32" ? /^0/m : "left:0");
+  await expect(output).toContainText(process.platform === "win32" ? /\.Count\s*0\D/ : "left:0");
   await shot("20-terminal");
   await panel.getByRole("button", { name: "Hide terminal" }).click();
   await expect(panel).toBeHidden();
@@ -283,7 +299,7 @@ test("SQL Editor: run all, sort, filter, copy, export, plan, format, files, stru
   await results.getByRole("cell", { name: "10", exact: true }).click();
   await results.getByRole("cell", { name: "b;b" }).click({ modifiers: ["Shift"] });
   await choose("Copy", "Rows with headings");
-  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe("n\ts\n10\ta\n2\tb;b");
+  await expect.poll(async () => (await app.evaluate(({ clipboard }) => clipboard.readText())).replaceAll("\r\n", "\n") /* as Windows keeps it */).toBe("n\ts\n10\ta\n2\tb;b");
   await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), before);
 
   const file = path.join(userData, "all.csv");
@@ -879,7 +895,7 @@ test("dark mode, and everything is still there after a restart", async () => {
 test("a damaged app database: say it, try again, use the good copy", async () => {
   const { dataDir } = await page.evaluate(() => (window as unknown as { desktop: { about: () => Promise<{ dataDir: string }> } }).desktop.about());
   await app.close();
-  for (const end of ["-wal", "-shm"]) rmSync(path.join(dataDir, `app.db${end}`), { force: true });
+  for (const end of ["-wal", "-shm"]) rmSync(path.join(dataDir, `app.db${end}`), { force: true, recursive: true, maxRetries: 10 }); // Windows: until the engine is gone, too
   const file = path.join(dataDir, "app.db");
   const damaged = Buffer.concat([readFileSync(file).subarray(0, 5000), Buffer.alloc(30_000, "x")]);
   writeFileSync(file, damaged);

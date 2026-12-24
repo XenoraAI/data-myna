@@ -54,6 +54,6 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          for f in test-results/*/error-context.md; do
-            [ -f "$f" ] && echo "::error title=The page when the test failed::$(head -c 12000 "$f" | sed 's/%/%25/g' | awk '{ gsub(/\r/, ""); printf "%s%%0A", $0 }')"
+          for f in test-results/*/error-context.md test-results/*/engine.log; do
+            [ -s "$f" ] && echo "::error title=$f::$(sed '/^# Test source/,$d' "$f" | tail -c 7000 | sed 's/%/%25/g' | awk '{ gsub(/\r/, ""); printf "%s%%0A", $0 }')"
           done; true

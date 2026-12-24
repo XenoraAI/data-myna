@@ -231,11 +231,14 @@ test("the engine hangs: the app still quits", async () => {
   try { expect(await app.quit()).toBeLessThan(5000); } finally { for (const p of engine) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } }
 });
 
-test("a message belongs to the window, so the app can still be quit", async () => {
-  const main = readFileSync(path.join(root, "electron/main.ts"), "utf8");
-  expect(main.match(/showMessageBox\((?!window)/g)).toBe(null);
-  const app = await use(folder(), "electron.dialog.showMessageBox = show;");
+test("the app opens no message box: without a window, one blocks the whole app on macOS", () => {
+  for (const f of readdirSync(path.join(root, "electron"))) expect(readFileSync(path.join(root, "electron", f), "utf8"), f).not.toMatch(/showMessageBox|showErrorBox/);
+});
+
+test("the app can be quit while a message of its window is open", async () => {
+  const app = await use(folder());
   await app.see(READY);
-  await app.run('void electron.dialog.showMessageBox(electron.BrowserWindow.getAllWindows()[0], { message: "A test", buttons: ["OK"] })');
-  expect(await app.quit()).toBeLessThan(5000);
+  // In one go and without waiting for a reply: if the message stopped the app, it would not come to the quit.
+  void app.run('setTimeout(() => electron.app.quit(), 1000); void electron.dialog.showMessageBox(electron.BrowserWindow.getAllWindows()[0], { message: "A test", buttons: ["OK"] })').catch(() => {});
+  await expect.poll(() => app.ended().then(() => true, () => false), { timeout: 30_000, message: "the app ends" }).toBe(true);
 });
