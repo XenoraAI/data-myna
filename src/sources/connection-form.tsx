@@ -1,0 +1,87 @@
+import { APP_NAME } from "@/lib/name";
+import { Check, CircleAlert, Minus, X } from "lucide-react";
+import { useState } from "react";
+import type { Connection, Connector, TestResult } from "@/lib/api";
+import { cx, Field, Input, Segmented, Select } from "@/ui/primitives";
+import { ChooseDatabase } from "./database-picker";
+import { kindOf } from "./kinds";
+
+const SSL = [["prefer", "Use it if the server offers it"], ["require", "Always"], ["verify-ca", "Always, and check the certificate"], ["verify-full", "Always, and check certificate and host name"], ["disable", "Never"]];
+
+/** Password sign-in needs a user name. MongoDB can also go without sign-in, and a certificate names its own user. */
+export const userMissing = (kind: Connector, c: Connection) =>
+  c.mode === "fields" && c.authMechanism !== "X509" && !c.username.trim() && (kind !== "mongodb" || !!c.password);
+
+/** The connection fields of one kind of database. With `saved` (the id of the source), blank secrets keep their saved
+ * values. `tried`: the person pressed Connect, so say what is missing. */
+export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kind: Connector; value: Connection; onChange: (c: Connection) => void; saved?: string; tried?: boolean }) {
+  const set = (p: Partial<Connection>) => onChange({ ...c, ...p });
+  const [more, setMore] = useState(!!c.caCert || c.authMechanism === "X509");
+  const text = (label: string, key: "host" | "port" | "database" | "username" | "defaultSchema" | "authSource", p: { hint?: string; error?: string; className?: string; placeholder?: string } = {}) => (
+    <Field label={label} hint={p.hint} error={p.error} className={p.className}>{(id) => <Input id={id} aria-invalid={!!p.error} value={c[key]} placeholder={p.placeholder} onChange={(e) => set({ [key]: e.target.value })} />}</Field>
+  );
+  const pem = (label: string, key: "caCert" | "clientCert", hint: string) => (
+    <Field label={label} hint={hint}>{(id) => <textarea id={id} rows={3} spellCheck={false} value={c[key]} placeholder={saved && key === "clientCert" ? "Saved. Paste a new one to replace it." : "-----BEGIN CERTIFICATE-----"} onChange={(e) => set({ [key]: e.target.value })} className="field font-mono text-xs" />}</Field>
+  );
+  const mongo = kind === "mongodb";
+  return (
+    <div className="space-y-4">
+      <Segmented label="How to connect" value={c.mode} onChange={(mode) => set({ mode })} options={[{ value: "fields", label: "Fields" }, { value: "uri", label: "Connection string" }]} />
+      {c.mode === "uri" ? <>
+        <Field label="Connection string" hint={saved ? `Saved: ${c.uriDisplay ?? "hidden"}. Leave blank to keep it.` : "Encrypted on this computer."}>
+          {(id) => <Input id={id} type="password" value={c.uri} onChange={(e) => set({ uri: e.target.value, chosenDatabase: "" })} className="font-mono"
+            placeholder={mongo ? "mongodb+srv://user:password@cluster.example.net/shop" : `${kind === "postgres" ? "postgresql" : kind === "sqlserver" ? "mssql" : kind}://user:password@host:${kindOf(kind)!.port}/shop`} />}
+        </Field>
+        {saved && <div className="flex items-center gap-3">{c.chosenDatabase && <span>Database: <span className="font-medium">{c.chosenDatabase}</span></span>}<ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} /></div>}
+      </> : <>
+        <div className="grid grid-cols-[1fr_110px] gap-3">
+          {text("Host", "host")}
+          {mongo && c.srv ? <div /> : text("Port", "port")}
+        </div>
+        {mongo && <label className="flex items-center gap-2"><input type="checkbox" checked={c.srv} onChange={(e) => set({ srv: e.target.checked })} className="accent-(--accent)" />The host is an SRV name, as in MongoDB Atlas</label>}
+        <div className="grid grid-cols-2 gap-3">
+          {text("User name", "username", { placeholder: kindOf(kind)!.user && `for example ${kindOf(kind)!.user}`, error: tried && userMissing(kind, c) ? "Enter the user name." : undefined })}
+          <Field label="Password" hint={saved && c.hasPassword ? "Leave blank to keep the saved one." : undefined}>
+            {(id) => <Input id={id} type="password" value={c.password} placeholder={saved && c.hasPassword ? "••••••••" : ""} onChange={(e) => set({ password: e.target.value })} />}
+          </Field>
+          {saved ? text("Database", "database") : text("Database (optional)", "database", { hint: "Leave blank to choose after connecting." })}
+          {(kind === "postgres" || kind === "sqlserver") && (saved || c.database.trim()) && text("Schema", "defaultSchema")}
+          {mongo && text("Sign-in database", "authSource")}
+        </div>
+        {saved && <ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} />}
+      </>}
+      <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="text-accent hover:underline">{more ? "Hide security options" : "Security options"}</button>
+      {more && (
+        <div className="space-y-4 rounded-xl border p-4">
+          <Field label="Encrypted connection (TLS)">{(id) => <Select id={id} value={c.sslMode} onChange={(e) => set({ sslMode: e.target.value })}>{SSL.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>}</Field>
+          {pem("Server's CA certificate", "caCert", "Only for private or cloud certificates, such as AWS RDS.")}
+          {kind !== "sqlserver" && <>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={c.authMechanism === "X509"} onChange={(e) => set({ authMechanism: e.target.checked ? "X509" : "DEFAULT" })} className="accent-(--accent)" />Sign in with a client certificate</label>
+            {c.authMechanism === "X509" && pem("Client certificate and private key", "clientCert", "Both in one text, PEM format.")}
+          </>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TestSteps({ result }: { result: TestResult }) {
+  const icon = { passed: Check, warning: CircleAlert, failed: X, skipped: Minus };
+  return (
+    <div className="selectable space-y-2 rounded-xl border p-4" role="status">
+      <ul className="space-y-1.5">
+        {result.steps.map((s) => {
+          const I = icon[s.state];
+          return (
+            <li key={s.id} className="flex items-start gap-2">
+              <I className={cx("mt-0.5 size-4 shrink-0", s.state === "passed" ? "text-good" : s.state === "failed" ? "text-bad" : s.state === "warning" ? "text-warn" : "text-faint")} />
+              <span className="min-w-0"><span className={s.state === "skipped" ? "text-faint" : ""}>{s.label}</span>{s.detail && s.detail !== result.error?.message && <span className="text-muted wrap-anywhere">, {s.detail.replace(/^\[Errno -?\d+\] /, "")}</span>}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {result.error && <div className="border-t pt-2"><p className="text-bad wrap-anywhere">{result.error.message}</p>{result.error.hint && <p className="text-muted">{result.error.hint}</p>}</div>}
+      {result.writeAccessDetected && <p className="border-t pt-2 text-muted">This login can also change data. {APP_NAME} only sends read-only queries, but a read-only login is safer.</p>}
+    </div>
+  );
+}

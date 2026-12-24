@@ -1,0 +1,31 @@
+# Changelog
+
+Versions follow [semver](https://semver.org).
+
+## 1.0.0, 2026-12-24
+
+The first version.
+
+- Ask in plain English, in Quick or Investigate mode, with answers, charts, tables, forecasts and the SQL behind them.
+- Questions about two or three data sources together. Confirmed matches are kept in the Business context of both sources.
+- Data sources: PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB, and CSV, Excel and JSON files.
+- AI providers: Anthropic, OpenAI, Google Gemini, DeepSeek, Mistral, or a local server. A source set to a local model never moves to a cloud model unasked.
+- "Describe with AI" writes descriptions of tables and columns, and leaves your own text alone.
+- SQL Editor with all databases and schemas of the login, query tabs, saved queries, history, export and query plans.
+- Add, edit and delete data in the SQL Editor (PostgreSQL, MySQL, MariaDB, SQL Server, and the tables of loaded files). Every change is confirmed first. "Read-only" protects a database, such as a live one.
+- Loaded CSV, Excel and JSON files are a full SQL database in the SQL Editor: edit rows, make tables and views, and use them in questions. The files themselves never change. Loading a file again asks before it replaces your changes, and can be undone once.
+- Ask AI can only read, whatever that switch says.
+- Personal data: the engine keeps columns marked `exclude` out of every query of the AI, and replaces values of columns marked `mask` by `***` before the AI, an answer, the history or a log gets them.
+- New question sends nothing. It shows questions made from the names of your tables; "Suggest questions with AI" asks the AI when you click it.
+- Requests go only to the providers' own addresses or the one in Settings. Variables of the shell have no effect.
+- Removing a provider does not move its data sources to another one: the app asks first.
+- An own AI server on another computer needs your agreement, and `https://` when it is on the internet.
+- Error messages of a database go to the AI without the values in them.
+- The app checks its own database at the start, keeps the first and the newest copy of each of the last three days, and offers the last good one when the file is damaged.
+- The query history keeps the last 2,000 queries of each data source.
+- Setup, start and build stop with a plain message when Node.js is too old.
+- Stop ends the request to the AI and the query on the server.
+- Terminal: your own shell in a panel inside the app.
+- A website with a guide, in `docs/`.
+- Run from source on macOS, the app shows its own name in the Dock, the menu bar and the app switcher.
+- When the system's keychain refuses access, the app opens all the same. A bar says that saved keys and passwords are off, and "Try again" asks once more. Nothing is saved unencrypted, and nothing saved is lost.

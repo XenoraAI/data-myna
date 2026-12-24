@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talk to your data in plain English | DataMyna</title>
+<meta name="description" content="Talk to your data in plain English. Connect PostgreSQL, MySQL, MariaDB, SQL Server or MongoDB, or drop in Excel and CSV files. Free desktop app, answers with charts.">
+<link rel="canonical" href="https://xenoraai.github.io/data-myna/">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#171c1e" media="(prefers-color-scheme:dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DataMyna">
+<meta property="og:url" content="https://xenoraai.github.io/data-myna/">
+<meta property="og:title" content="Talk to your data in plain English | DataMyna">
+<meta property="og:description" content="Talk to your data in plain English. Connect PostgreSQL, MySQL, MariaDB, SQL Server or MongoDB, or drop in Excel and CSV files. Free desktop app, answers with charts.">
+<meta property="og:image" content="https://xenoraai.github.io/data-myna/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Talk to your data: DataMyna shows revenue from a database next to targets from an Excel file">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="favicon.png">
+<script>document.documentElement.className = "js"</script>
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "SoftwareApplication",
+ "name": "DataMyna",
+ "url": "https://xenoraai.github.io/data-myna/",
+ "description": "Talk to your data in plain English. Connect PostgreSQL, MySQL, MariaDB, SQL Server or MongoDB, or drop in Excel and CSV files. Free desktop app, answers with charts.",
+ "image": "https://xenoraai.github.io/data-myna/og.png",
+ "applicationCategory": "BusinessApplication",
+ "operatingSystem": "macOS, Windows, Linux",
+ "offers": {
+  "@type": "Offer",
+  "price": "0",
+  "priceCurrency": "USD"
+ },
+ "license": "https://github.com/XenoraAI/data-myna/blob/main/LICENSE",
+ "sameAs": "https://github.com/XenoraAI/data-myna"
+}
+</script>
+</head>
+
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top wrap">
+  <a class="brand" href="index.html"><img src="favicon.png" width="30" height="30" alt="">DataMyna</a>
+  <a class="wide" href="#screens">Screens</a>
+  <a class="wide" href="#why">Why</a>
+  <a class="wide" href="#features">Features</a>
+  <a href="#download">Download</a>
+  <a href="guide.html">Guide</a>
+  <a class="wide" href="https://github.com/XenoraAI/data-myna">GitHub</a>
+</header>
+
+<main id="main">
+<section class="open wrap">
+  <div>
+    <h1>Talk to your data</h1>
+    <p class="say">Connect a database or drop in an Excel file, ask in plain English, and get the answer with a chart.</p>
+  </div>
+  <div class="go">
+    <div class="buttons">
+      <a class="button main" href="#start">Get started</a>
+      <a class="button" href="guide.html">Read the guide</a>
+    </div>
+    <p>DataMyna is free and open source, for macOS, Windows and Linux. <span data-before>There is no installer yet. Until the first release you run it from its source code.</span></p>
+  </div>
+</section>
+
+<section class="wrap show" id="screens" aria-labelledby="screens-title">
+  <div class="show-head">
+    <h2 id="screens-title">Sample screens</h2>
+    <p>The real app, with invented data and a stand-in for the AI.</p>
+    <div class="arrows">
+      <span class="count" aria-live="polite">1 of 4</span>
+      <button type="button" aria-label="Previous slide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button type="button" aria-label="Next slide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </div>
+  <ul class="deck cut" tabindex="0" aria-labelledby="screens-title">
+    <li>
+      <div class="cap"><h3>Databases and files together</h3><p>One question, two sources: revenue from a database, targets from an Excel file.</p></div>
+      <a href="screenshots/excel-and-database.webp"><div class="screen"><picture><source srcset="screenshots/excel-and-database-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/excel-and-database.webp" width="2240" height="1480" fetchpriority="high" alt="One table with the targets from an Excel file and the revenue from a database for four product categories"></picture></div></a>
+    </li>
+    <li>
+      <div class="cap"><h3>Ask in plain English</h3><p>You get the answer in a sentence, with a chart. Here the data is one Excel file.</p></div>
+      <a href="screenshots/excel-question.webp"><div class="screen"><picture><source srcset="screenshots/excel-question-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/excel-question.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="DataMyna answers the question Which city sells the most? about an Excel file with a sentence and a bar chart"></picture></div></a>
+    </li>
+    <li>
+      <div class="cap"><h3>See how it was answered</h3><p>Below each answer: what was assumed, and the exact query.</p></div>
+      <a href="screenshots/query-shown.webp"><div class="screen"><picture><source srcset="screenshots/query-shown-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/query-shown.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The assumption and the query below an answer about an Excel file"></picture></div></a>
+    </li>
+    <li>
+      <div class="cap"><h3>The SQL Editor</h3><p>For those who write SQL: tables on the left, your query and its rows on the right.</p></div>
+      <a href="screenshots/sql-editor.webp"><div class="screen" style="--at:55%"><picture><source srcset="screenshots/sql-editor-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/sql-editor.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The SQL Editor with a tree of tables, a query and its rows"></picture></div></a>
+    </li>
+  </ul>
+  <dialog class="large" aria-label="Large picture"><button type="button" class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button><img alt=""></dialog>
+</section>
+
+<section class="why part" id="why">
+  <div class="wrap">
+    <h2>Why DataMyna</h2>
+    <ul class="five">
+      <li>Your answers sit in databases and Excel files. Getting them out takes formulas, SQL or someone else’s time.</li>
+      <li>Ask in plain English, and get the answer, a chart and the rows.</li>
+      <li>Explain once what “revenue” or “active customer” means, and every answer uses it.</li>
+      <li>See how each answer was made, so you can check it.</li>
+      <li>It runs on your computer, with your own AI key. No server, no DataMyna account.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="part tint" id="features">
+  <div class="wrap">
+    <h2>Features</h2>
+    <div class="doing">
+      <div><h3>Ask</h3><p>An answer without writing a query.</p></div>
+      <ul>
+        <li><b>Quick or Investigate</b>Quick writes one query. Investigate runs several, for questions about causes and comparisons. It works with one source at a time, and not with MongoDB yet.</li>
+        <li><b>Charts and tables</b>Switch between line, area, bar and table. Save the picture or the rows.</li>
+        <li><b>Predictions</b>Monthly numbers, up to 12 months ahead, with their likely range. A statistical method on your computer works them out, not the AI. It needs 6 complete months.</li>
+        <li><b>Follow-up questions</b>Keep asking in the same chat, or click a bar to break it down.</li>
+      </ul>
+    </div>
+    <div class="doing">
+      <div><h3>Understand</h3><p>Know where a number comes from.</p></div>
+      <ul>
+        <li><b>The query and the assumptions</b>Both are below every answer, ready to open in the SQL Editor.</li>
+        <li><b>Business context</b>Descriptions, rules and measures in your words. AI can write a first draft.</li>
+        <li><b>Answers marked as correct</b>Mark a good answer, and similar questions follow its query.</li>
+      </ul>
+    </div>
+    <div class="doing">
+      <div><h3>Combine</h3><p>Databases and files in one question.</p></div>
+      <ul>
+        <li><b>Two or three sources</b>For example SQL Server and an Excel file, in Quick mode.</li>
+        <li><b>Matched on your computer</b>Rows meet in memory and are dropped after the answer. Up to 500,000 rows are read from each source.</li>
+        <li><b>Nothing hidden</b>See the query of each source, and how many values matched.</li>
+      </ul>
+    </div>
+    <div class="doing">
+      <div><h3>Query</h3><p>A full editor for people who write SQL.</p></div>
+      <ul>
+        <li><b>Everything your login can open</b>Databases, schemas, tables, views and functions, with their structure.</li>
+        <li><b>Tabs, saved queries, history</b>Run one statement, a selection or the whole tab.</li>
+        <li><b>Help from AI</b>It writes, changes, explains or fixes a query. It only fills the editor. You press Run.</li>
+        <li><b>Export</b>Rows as CSV, JSON or Excel.</li>
+        <li><b>Query plans</b>See how the database would run a query. Not for MongoDB.</li>
+        <li><b>Terminal</b>Your own shell in a panel of the window.</li>
+      </ul>
+    </div>
+    <div class="doing">
+      <div><h3>Protect</h3><p>Your data stays yours.</p></div>
+      <ul>
+        <li><b>The AI can only read</b>Each query is checked first. It runs in a read-only transaction where the database has one.</li>
+        <li><b>You can change data</b>In the SQL Editor you add, edit and delete rows yourself, and confirm the exact statements each time. Turn on Read-only for a database that must not change.</li>
+        <li><b>Personal data</b>Mark a column, and the AI gets no value of it, whatever query it writes. <a href="guide.html#personal">How it works</a></li>
+        <li><b>Keys and passwords</b>Encrypted, with a key that your system’s keychain protects.</li>
+        <li><b>Local stays local</b>A source set to a local model never goes to a cloud provider before you agree. The app sends no usage data to anyone. <a href="guide.html#privacy">What the AI provider receives</a></li>
+      </ul>
+    </div>
+    <div class="works">
+      <div>
+        <h3>Databases and files</h3>
+        <ul class="logos"><li><img src="brands/postgresql.svg" width="40" height="40" alt="">PostgreSQL</li><li><img src="brands/mysql.svg" width="40" height="40" alt="">MySQL</li><li><img src="brands/mariadb.svg" width="40" height="40" alt="">MariaDB</li><li><img src="brands/microsoft-sql-server.svg" width="40" height="40" alt="">SQL Server</li><li><img src="brands/mongo.svg" width="40" height="40" alt="">MongoDB</li></ul>
+        <p>And <a href="ask-questions-about-excel-file.html">Excel (.xlsx) and CSV files</a>, and JSON. Your files are copied, and only the copy can be changed.
+        More about <a href="chat-with-sql-server-database.html">SQL Server</a>.</p>
+      </div>
+      <div>
+        <h3>AI models</h3>
+        <ul class="logos"><li><img src="brands/claude-ai.svg" width="40" height="40" alt="">Anthropic</li><li><img src="brands/openai.svg" width="40" height="40" alt="">OpenAI</li><li><img src="brands/google-gemini.svg" width="40" height="40" alt="">Google Gemini</li><li><img src="brands/deepseek.svg" width="40" height="40" alt="">DeepSeek</li><li><img src="brands/mistral-ai.svg" width="40" height="40" alt="">Mistral</li></ul>
+        <p>Or a local server, such as Ollama or LM Studio.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="part" id="download">
+  <div class="wrap">
+    <h2>Download</h2>
+    <p class="lead" data-before>The first release is in preparation. Its files will be on the project’s
+    <a href="https://github.com/XenoraAI/data-myna/releases">release page</a>. Until then, <a href="#start">run DataMyna from its source code</a>.</p>
+    <p class="lead" data-after hidden>Version <span data-version></span>. All files and notes are on the project’s <a href="https://github.com/XenoraAI/data-myna/releases">release page</a>.</p>
+    <ul class="files">
+      <li>
+        <h3>Mac with Apple silicon</h3>
+        <p>M1 or newer</p>
+        <p class="file">DataMyna-<span data-version>1.0.0</span>-mac-arm64.dmg</p>
+        <p class="get" data-file="mac-arm64.dmg">Available with the first release</p>
+      </li>
+      <li>
+        <h3>Mac with Intel</h3>
+        <p>64-bit</p>
+        <p class="file">DataMyna-<span data-version>1.0.0</span>-mac-x64.dmg</p>
+        <p class="get" data-file="mac-x64.dmg">Available with the first release</p>
+      </li>
+      <li>
+        <h3>Windows</h3>
+        <p>64-bit</p>
+        <p class="file">DataMyna-<span data-version>1.0.0</span>-win-x64.exe</p>
+        <p class="get" data-file="win-x64.exe">Available with the first release</p>
+      </li>
+      <li>
+        <h3>Debian and Ubuntu</h3>
+        <p>64-bit Intel or AMD</p>
+        <p class="file">DataMyna-<span data-version>1.0.0</span>-linux-amd64.deb</p>
+        <p class="get" data-file="linux-amd64.deb">Available with the first release</p>
+      </li>
+      <li>
+        <h3>Other Linux</h3>
+        <p>AppImage, 64-bit Intel or AMD</p>
+        <p class="file">DataMyna-<span data-version>1.0.0</span>-linux-x86_64.AppImage</p>
+        <p class="get" data-file="linux-x86_64.AppImage">Available with the first release</p>
+      </li>
+    </ul>
+
+    <div class="first" id="first-start">
+      <h3>The first start</h3>
+      <p>The installers are not signed with a paid certificate, so your system warns you. Only continue with a file from
+      <a href="https://github.com/XenoraAI/data-myna/releases">the project’s own release page</a>. GitHub shows a SHA-256 checksum next to each file there,
+      so you can compare it with your download.</p>
+      <div class="mac">
+        <div>
+          <h4>macOS</h4>
+          <ol>
+            <li>Drag DataMyna to Applications and open it. When macOS stops it, choose <b>Done</b>.</li>
+            <li>Open <b>System Settings</b>, then <b>Privacy &amp; Security</b>, and scroll down to <b>Security</b>.</li>
+            <li>Next to the line about DataMyna, choose <b>Open Anyway</b>. The button is there for about an hour after you tried to open the app.</li>
+            <li>Confirm, and enter your Mac password.</li>
+          </ol>
+          <p>You do this once for each version you download.</p>
+        </div>
+        <figure>
+          <img src="approve-app.webp" width="1400" height="936" loading="lazy" alt="Privacy &amp; Security in the macOS System Settings. Under Security, a line says that an app was blocked to protect your Mac, with the button Open Anyway.">
+          <figcaption>This picture shows another app, Weavit UI. For DataMyna the window looks the same, with its own name.</figcaption>
+        </figure>
+      </div>
+      <div class="two">
+        <div>
+          <h4>Windows</h4>
+          <p>When “Windows protected your PC” appears, choose <b>More info</b>, then <b>Run anyway</b>. On a company
+          computer, or with Smart App Control turned on, Windows may not offer this. Please do not turn that protection
+          off for this app.</p>
+        </div>
+        <div>
+          <h4>Linux</h4>
+          <p>There is no warning. Install the .deb file with <code>sudo apt install ./DataMyna-…-linux-amd64.deb</code>.
+          Make the AppImage executable with <code>chmod +x</code>, then open it. Some systems also need the FUSE 2
+          library for AppImages.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="part tint" id="start">
+  <div class="wrap">
+    <h2>Get started</h2>
+    <ol class="steps">
+      <li>
+        <h3>Start the app</h3>
+        <p data-after hidden>Install it from <a href="#download">Download</a>, or run it from the source code.</p>
+        <p>From the source code you need <a href="https://nodejs.org">Node.js</a> 22.12 or newer and
+        <a href="https://www.python.org/downloads/">Python</a> 3.11 to 3.14. Linux also needs
+        <a href="guide.html#install">a C++ compiler</a>.</p>
+<pre><code>git clone https://github.com/XenoraAI/data-myna.git
+cd data-myna
+npm run setup
+npm run dev</code></pre>
+      </li>
+      <li>
+        <h3>Add an AI model</h3>
+        <p>In Settings, AI models, paste the key of your AI provider, or connect a local server such as Ollama.</p>
+      </li>
+      <li>
+        <h3>Add your data</h3>
+        <p>Connect a database, or drop in a CSV, Excel or JSON file. To look around first, choose “Try it with sample data”.</p>
+      </li>
+      <li>
+        <h3>Ask</h3>
+        <p>Start with something you know the answer to, such as “Revenue by month this year”. Then look at the query below it.</p>
+      </li>
+    </ol>
+    <p><a href="guide.html">The guide explains every part of the app.</a></p>
+  </div>
+</section>
+
+<section class="part" id="faq">
+  <div class="wrap">
+    <h2>FAQ</h2>
+    <div class="asked">
+      <details><summary>What does it cost?</summary><p>The app is free and open source. You pay your AI provider directly for what you use, with your own key. An AI model on your own computer costs nothing per question.</p></details>
+      <details><summary>What leaves my computer?</summary><p>Your AI provider receives your questions, the names and descriptions of your tables and columns, some sample values, and the first rows of a result. It gets nothing until you ask. Columns that you mark as personal data are masked or left out. With an AI model on your own computer, nothing leaves it. The guide lists <a href="guide.html#privacy">what is sent when</a>.</p></details>
+      <details><summary>Do I need to know SQL or formulas?</summary><p>No. You type a question and get an answer. The query behind it is there for anyone who wants to check it.</p></details>
+      <details><summary>Can it change my data?</summary><p>AI cannot. Every query it writes is checked and may only read. You can change data yourself in the SQL Editor, and you confirm the exact statements first. For Excel, CSV and JSON files that changes DataMyna's copy, never the file. Turn on Read-only for a database that must not change. A database login that can only read is still the best protection.</p></details>
+      <details><summary>Which databases and files work?</summary><p>PostgreSQL, MySQL, MariaDB, SQL Server and MongoDB, and CSV, Excel (.xlsx) and JSON files. MongoDB can be read, not changed.</p></details>
+      <details><summary>Are the answers always right?</summary><p>No. AI can misread a question or write a wrong query. That is why each answer shows its query and its assumptions. Check them before you rely on a number.</p></details>
+      <details><summary>Can I use it offline?</summary><p>Yes, with a local AI model and data that your computer can reach. Without any AI model you can still use the SQL Editor.</p></details>
+      <details><summary>Why does my computer warn me at the first start?</summary><p>The installers are not signed with a paid certificate, so macOS and Windows do not know who made them. <a href="#first-start">Here is how to open the app</a>.</p></details>
+      <details><summary>Where is my data stored?</summary><p>In one folder on your computer: chats, connections, saved queries and copies of the files you add. Settings, General shows it and opens it. Your databases stay where they are.</p></details>
+      <details><summary>What does the name mean?</summary><p>A myna is a bird known for talking. This one lets you talk with your data.</p></details>
+      <details><summary>Does it work for a team?</summary><p>Each person uses their own copy, with their own keys and chats. Nothing is shared between copies. You can copy the text of a business context from one to another.</p></details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot wrap">
+  <nav aria-label="More">
+    <a href="guide.html">Guide</a>
+    <a href="ask-questions-about-excel-file.html">Excel files</a>
+    <a href="chat-with-sql-server-database.html">SQL Server</a>
+    <a href="https://github.com/XenoraAI/data-myna">Source code</a>
+    <a href="https://github.com/XenoraAI/data-myna/issues/new/choose">Report a problem</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/SECURITY.md">Security</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/LICENSE">License: Apache 2.0</a>
+  </nav>
+  <p>DataMyna is a community project. It is not affiliated with or endorsed by the makers of the databases and AI
+  services it connects to. Their names and logos are trademarks of their owners.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

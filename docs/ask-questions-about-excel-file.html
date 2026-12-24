@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask questions about an Excel file with AI | DataMyna</title>
+<meta name="description" content="How to ask an Excel or CSV file questions in plain English and get answers with charts: the steps, how to prepare the sheet, and what the AI gets to see.">
+<link rel="canonical" href="https://xenoraai.github.io/data-myna/ask-questions-about-excel-file.html">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#171c1e" media="(prefers-color-scheme:dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DataMyna">
+<meta property="og:url" content="https://xenoraai.github.io/data-myna/ask-questions-about-excel-file.html">
+<meta property="og:title" content="Ask questions about an Excel file with AI | DataMyna">
+<meta property="og:description" content="How to ask an Excel or CSV file questions in plain English and get answers with charts: the steps, how to prepare the sheet, and what the AI gets to see.">
+<meta property="og:image" content="https://xenoraai.github.io/data-myna/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Talk to your data: DataMyna shows revenue from a database next to targets from an Excel file">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top wrap">
+  <a class="brand" href="index.html"><img src="favicon.png" width="30" height="30" alt="">DataMyna</a>
+  <a class="wide" href="index.html#screens">Screens</a>
+  <a class="wide" href="index.html#why">Why</a>
+  <a class="wide" href="index.html#features">Features</a>
+  <a href="index.html#download">Download</a>
+  <a href="guide.html">Guide</a>
+  <a class="wide" href="https://github.com/XenoraAI/data-myna">GitHub</a>
+</header>
+
+<main class="wrap article" id="main">
+  <div class="prose">
+    <h1>Ask questions about an Excel file</h1>
+    <p class="lead">No formulas and no pivot table. Add the file to DataMyna, type a question, and check the answer against the query below it.</p>
+    <h2 id="steps">The steps</h2>
+    <ol>
+      <li><a href="index.html#start">Start DataMyna</a>. In <b>Settings</b>, <b>AI models</b>, add the key of your AI provider, or connect an AI model on your own computer.</li>
+      <li>Open <b>Data sources</b>, choose <b>Files</b>, and drop your <code>.xlsx</code> or <code>.csv</code> file on the page. Each sheet becomes a table. Remove the ones you do not need.</li>
+      <li>Open the preview and check that the columns have the right names and types. Then choose <b>Add data source</b>.</li>
+      <li>Ask your question.</li>
+    </ol>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/add-excel-file-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/add-excel-file.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The page Add files with the Excel file sales_2026.xlsx and a preview of its columns date, city, category, product, units and amount"></picture></div></div>
+      <figcaption>The preview shows each column with its type before anything is added.</figcaption>
+    </figure>
+    <h2 id="examples">Questions to start with</h2>
+    <p>For a sheet of sales with a date, a city, a product and an amount:</p>
+    <ul>
+      <li>Which city sells the most?</li>
+      <li>Revenue by month, as a line</li>
+      <li>Which five products grew the most since last quarter?</li>
+      <li>What is the average amount of a sale in Mumbai compared with Delhi?</li>
+    </ul>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/excel-question-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/excel-question.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The question Which city sells the most? answered with a sentence and a bar chart of six cities"></picture></div></div>
+      <figcaption>The answer, two facts and a chart. Below them are the assumptions and the query.</figcaption>
+    </figure>
+    <h2 id="prepare">Prepare the sheet</h2>
+    <ul>
+      <li><b>Column names come first.</b> The first row that is not empty is read as the names of the columns. Delete a title or a logo row above it.</li>
+      <li><b>One table on each sheet.</b> Move a second table to its own sheet.</li>
+      <li><b>Remove total rows.</b> Otherwise they are added up with the rest.</li>
+      <li><b>Formulas are read as results.</b> The app reads the values that Excel saved last. Save the file in Excel once if they are missing.</li>
+      <li><b>Old files:</b> save an <code>.xls</code> file as <code>.xlsx</code> first.</li>
+    </ul>
+    <p>When the numbers change, open the data source and choose <b>Load the files again</b> in the menu with three dots. Your chats stay.</p>
+    <h2 id="sql">Use your Excel file as a SQL database</h2>
+    <p>Once it is loaded, each sheet is a table in a SQL database on your computer. Choose <b>Open in SQL Editor</b> to run your own
+    queries, correct a value, add or delete rows, or make new tables and views. You confirm every change first.</p>
+    <p>The changes are saved in DataMyna and answers use them. Your Excel file stays as it is; export a table as Excel or CSV
+    when you want a file. Before loading the file again replaces something you changed, the app asks.
+    <a href="guide.html#change-files">More about changing loaded tables</a></p>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/edit-excel-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/edit-excel.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The SQL Editor with the three sheets of an Excel file as tables, and a changed cell in the table orders"></picture></div></div>
+      <figcaption>Three sheets are three tables. One cell is changed, and waits for your review.</figcaption>
+    </figure>
+    <h2 id="together">Two files, or a file and a database</h2>
+    <p>You can add several files to one data source and ask about all of them. You can also ask about an Excel file
+    together with a database, for example targets from a sheet and revenue from SQL Server.
+    <a href="guide.html#several">How to ask several sources</a></p>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/excel-and-database-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/excel-and-database.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="Targets from an Excel file and revenue from a database in one table"></picture></div></div>
+      <figcaption>Targets from an Excel file, revenue from a database.</figcaption>
+    </figure>
+    <h2 id="private">Where your file goes</h2>
+    <p>The file is copied into a private database on your computer, and the original is never changed, whatever you do with the copy. It is not uploaded
+    as a whole. Your AI provider receives the question, the names of tables and columns, some sample values, and the first
+    rows of the result. With an AI model on your own computer, nothing leaves it.
+    <a href="guide.html#privacy">What is sent when</a></p>
+    <p class="note">AI can misread a question. Before you rely on a number, look at the assumptions and the query below it, and try a question that you know the answer to.</p>
+  </div>
+</main>
+
+<footer class="foot wrap">
+  <nav aria-label="More">
+    <a href="guide.html">Guide</a>
+    <a href="ask-questions-about-excel-file.html">Excel files</a>
+    <a href="chat-with-sql-server-database.html">SQL Server</a>
+    <a href="https://github.com/XenoraAI/data-myna">Source code</a>
+    <a href="https://github.com/XenoraAI/data-myna/issues/new/choose">Report a problem</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/SECURITY.md">Security</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/LICENSE">License: Apache 2.0</a>
+  </nav>
+  <p>DataMyna is a community project. It is not affiliated with or endorsed by the makers of the databases and AI
+  services it connects to. Their names and logos are trademarks of their owners.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

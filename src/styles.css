@@ -1,0 +1,111 @@
+/* Named here because Tailwind skips folders that a .gitignore names, also one in a folder above this project. */
+@import "tailwindcss" source(none);
+@source "./";
+@source "./ui";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #ffffff; --side: #f5f7f7; --panel: #ffffff; --raised: #ffffff; --sunken: #f7f9f9; --hover: #17211f0d; --active: #17211f14;
+  --ink: #17211f; --muted: #5c6a67; --faint: #869390; --line: #e2e8e6; --line-strong: #cbd4d2;
+  --accent: #00796b; --accent-hover: #00695c; --on-accent: #ffffff; --accent-soft: #00796b14;
+  --bad: #b3261e; --bad-soft: #b3261e12; --warn: #8a5a00; --warn-soft: #f2a60021; --good: #1d7f4b;
+  --shadow: 0 1px 2px #0f1c1a0d, 0 4px 16px #0f1c1a0f;
+  --shadow-pop: 0 0 0 1px #0f1c1a14, 0 8px 28px #0f1c1a24;
+  --logo: #ffffff; /* behind brand logos, also in dark mode */
+  --chart-1: #00897b;
+  --cat-1: #257de0; --cat-2: #f47230; --cat-3: #00b894; --cat-4: #f2a600; --cat-5: #ee7fac; --cat-6: #008a17; --cat-7: #6a4ce2; --cat-8: #ec4647;
+  --seq-1: #e1f3f0; --seq-2: #a6dcd3; --seq-3: #55bcae; --seq-4: #00897b; --seq-5: #00564d;
+  --code-keyword: #00695c; --code-string: #9a5200; --code-number: #1f63b5; --code-comment: #7b8885; --code-name: #6a3fb5;
+  color-scheme: light;
+}
+.dark {
+  --bg: #171c1e; --side: #111517; --panel: #1d2427; --raised: #364145; --sunken: #141a1c; --hover: #e6ebeb0d; --active: #e6ebeb17;
+  --ink: #e6ebeb; --muted: #9ca9a9; --faint: #74817f; --line: #2a3336; --line-strong: #3b464a;
+  --accent: #35b8a8; --accent-hover: #4cc7b8; --on-accent: #06211d; --accent-soft: #35b8a81f;
+  --bad: #ff8a80; --bad-soft: #ff8a801a; --warn: #f0b95b; --warn-soft: #f0b95b1a; --good: #5cc98c;
+  --shadow: 0 1px 2px #0003, 0 4px 16px #0003;
+  --shadow-pop: 0 0 0 1px #ffffff14, 0 10px 32px #0008;
+  --chart-1: #1fae9f;
+  --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
+  --seq-1: #1c3134; --seq-2: #1d5752; --seq-3: #16806f; --seq-4: #1fae9f; --seq-5: #8fe0d4;
+  --code-keyword: #5fd0c2; --code-string: #e8b26a; --code-number: #85b8f5; --code-comment: #7f8c8b; --code-name: #c3a6f5;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
+  --color-bg: var(--bg); --color-side: var(--side); --color-panel: var(--panel); --color-raised: var(--raised); --color-sunken: var(--sunken);
+  --color-hover: var(--hover); --color-active: var(--active);
+  --color-ink: var(--ink); --color-muted: var(--muted); --color-faint: var(--faint); --color-line: var(--line); --color-strong: var(--line-strong);
+  --color-accent: var(--accent); --color-accent-hover: var(--accent-hover); --color-on-accent: var(--on-accent); --color-accent-soft: var(--accent-soft);
+  --color-bad: var(--bad); --color-bad-soft: var(--bad-soft); --color-warn: var(--warn); --color-warn-soft: var(--warn-soft); --color-good: var(--good); --color-logo: var(--logo);
+  --shadow-card: var(--shadow); --shadow-pop: var(--shadow-pop);
+  --text-xs: 0.75rem; --text-xs--line-height: 1.1rem;
+  --text-sm: 0.8125rem; --text-sm--line-height: 1.25rem;
+  --text-base: 0.9375rem; --text-base--line-height: 1.5rem;
+  --text-lg: 1.0625rem; --text-lg--line-height: 1.5rem;
+  --text-xl: 1.375rem; --text-xl--line-height: 1.8rem;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { @apply bg-side font-sans text-sm text-ink antialiased; overflow: hidden; user-select: none; cursor: default; }
+  *, ::before, ::after { border-color: var(--line); }
+  button, summary, [role="menuitem"], select { cursor: default; }
+  a { cursor: pointer; }
+  ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+  /* Only for people who move with the Tab key (src/main.tsx). By itself, :focus-visible also comes up after a mouse
+     click, as soon as any key is pressed. */
+  :focus { outline: none; }
+  :root[data-tabbing] :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
+  :root[data-tabbing] .tabs > :focus-visible { outline: none; position: relative; }
+  :root[data-tabbing] .tabs > :focus-visible::before { content: ""; position: absolute; inset: -4px -8px 4px; border-radius: 8px; outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); }
+  ::placeholder { color: var(--faint); opacity: 1; }
+  ::-webkit-scrollbar { width: 11px; height: 11px; }
+  ::-webkit-scrollbar-thumb { background: var(--line-strong); border: 3px solid transparent; background-clip: content-box; border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
+  ::-webkit-scrollbar-corner { background: transparent; }
+}
+
+/* Text people may want to copy. The rest of the window behaves like controls. */
+@utility selectable { user-select: text; cursor: auto; }
+/* The window has no title bar of its own: these areas move it. */
+@utility drag { -webkit-app-region: drag; & :is(button, input, a, select, [role="tab"], [role="button"]) { -webkit-app-region: no-drag; } }
+@utility field {
+  @apply w-full rounded-lg border border-strong bg-panel px-2.5 py-1.5 text-sm text-ink transition-colors select-text;
+  &:hover { border-color: var(--faint); }
+  &:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  &:disabled { opacity: 0.6; }
+}
+
+.cm-editor { height: 100%; background: var(--bg); color: var(--ink); font-size: 13px; user-select: text; }
+.cm-editor.cm-focused { outline: none; }
+.cm-editor .cm-scroller { font-family: var(--font-mono); line-height: 1.6; }
+.cm-editor .cm-gutters { background: transparent; color: var(--faint); border: 0; padding-left: 6px; }
+.cm-editor .cm-activeLine, .cm-editor .cm-activeLineGutter { background: var(--hover); }
+.cm-editor .cm-cursor { border-left-color: var(--ink); }
+.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-editor .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 24%, transparent) !important; }
+.cm-editor .cm-tooltip { background: var(--panel); border: 0; border-radius: 8px; box-shadow: var(--shadow-pop); overflow: hidden; }
+.cm-editor .cm-tooltip-autocomplete > ul { font-family: var(--font-mono); max-height: 260px; }
+.cm-editor .cm-tooltip-autocomplete > ul > li { padding: 3px 10px; }
+.cm-editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent-soft); color: var(--ink); }
+.cm-editor .cm-completionDetail { color: var(--faint); font-style: normal; margin-left: 12px; }
+.cm-editor .cm-completionMatchedText { text-decoration: none; font-weight: 600; }
+.cm-editor .cm-panels { background: var(--sunken); color: var(--ink); border-color: var(--line); }
+.cm-editor .cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 6px 28px 6px 10px; font-family: var(--font-sans); }
+.cm-editor .cm-search br { flex-basis: 100%; }
+.cm-editor .cm-search label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.cm-editor .cm-textfield { margin: 0; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); padding: 2px 8px; font-size: 12px; }
+.cm-editor .cm-button { margin: 0; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--ink); padding: 2px 8px; font-size: 12px; }
+.cm-editor .cm-button:hover { background: var(--hover); }
+.cm-editor .cm-panel.cm-search [name="close"] { color: var(--muted); font-size: 16px; right: 8px; top: 6px; }
+.cm-editor .cm-selectionMatch { background: var(--accent-soft); }
+.cm-editor .cm-searchMatch { background: var(--warn-soft); outline: 1px solid var(--warn); }
+.cm-editor .cm-searchMatch-selected { background: color-mix(in srgb, var(--warn) 40%, transparent); }
+.cm-editor .cm-failed { background: var(--bad-soft); }
+.cm-editor .cm-failed-word { text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
+
+@keyframes in { from { opacity: 0; transform: translateY(4px); } }
+.appear { animation: in 0.16s ease-out; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

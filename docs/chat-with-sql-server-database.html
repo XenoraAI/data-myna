@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat with your SQL Server database | DataMyna</title>
+<meta name="description" content="Ask SQL Server or Azure SQL questions in plain English: how to make a read-only login, connect, choose the tables, and check the T-SQL behind every answer.">
+<link rel="canonical" href="https://xenoraai.github.io/data-myna/chat-with-sql-server-database.html">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#171c1e" media="(prefers-color-scheme:dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DataMyna">
+<meta property="og:url" content="https://xenoraai.github.io/data-myna/chat-with-sql-server-database.html">
+<meta property="og:title" content="Chat with your SQL Server database | DataMyna">
+<meta property="og:description" content="Ask SQL Server or Azure SQL questions in plain English: how to make a read-only login, connect, choose the tables, and check the T-SQL behind every answer.">
+<meta property="og:image" content="https://xenoraai.github.io/data-myna/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Talk to your data: DataMyna shows revenue from a database next to targets from an Excel file">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top wrap">
+  <a class="brand" href="index.html"><img src="favicon.png" width="30" height="30" alt="">DataMyna</a>
+  <a class="wide" href="index.html#screens">Screens</a>
+  <a class="wide" href="index.html#why">Why</a>
+  <a class="wide" href="index.html#features">Features</a>
+  <a href="index.html#download">Download</a>
+  <a href="guide.html">Guide</a>
+  <a class="wide" href="https://github.com/XenoraAI/data-myna">GitHub</a>
+</header>
+
+<main class="wrap article" id="main">
+  <div class="prose">
+    <h1>Chat with your SQL Server database</h1>
+    <p class="lead">Ask in plain English and get an answer, a chart and the T-SQL that made it. It works with your own servers, Azure SQL, and SQL Server on AWS and Google Cloud.</p>
+    <h2 id="login">1. Make a login that can only read</h2>
+    <p>DataMyna checks every query that AI writes and lets only reading ones through. SQL Server has no read-only
+    transaction to back that up, so a login that can only read is the best protection. Ask your administrator, or run this
+    with your own names and a strong password:</p>
+<pre tabindex="0"><code>CREATE LOGIN report_reader WITH PASSWORD = 'choose-a-strong-one';
+USE Shop;
+CREATE USER report_reader FOR LOGIN report_reader;
+ALTER ROLE db_datareader ADD MEMBER report_reader;</code></pre>
+    <p>On Azure SQL, run the first line in the <code>master</code> database and the last two in your own database. <code>USE</code>
+    does not work there.</p>
+    <h2 id="connect">2. Connect</h2>
+    <p>Open <b>Data sources</b>, <b>Add data source</b>, <b>SQL Server</b>. Fill in the fields, or paste the connection string
+    from the Azure portal or from your own application.</p>
+    <figure>
+      <div class="cut"><div class="screen" style="--at:62%"><picture><source srcset="screenshots/connect-sql-server-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/connect-sql-server.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The form Connect to SQL Server with host, port 1433, user name, password and an optional database"></picture></div></div>
+      <figcaption>Leave the database blank to choose from a list after connecting.</figcaption>
+    </figure>
+    <div class="table">
+    <table>
+      <thead><tr><th scope="col">Your server</th><th scope="col">What to enter</th></tr></thead>
+      <tbody>
+        <tr><td>Default instance</td><td>The host name, and port 1433</td></tr>
+        <tr><td>Named instance</td><td><code>host\INSTANCE</code> as the host. The SQL Server Browser service must run and UDP port 1434 must be open. Or enter the port of the instance.</td></tr>
+        <tr><td>Azure SQL</td><td><code>name.database.windows.net</code>. If the firewall refuses you, the message names the address to allow in the Azure portal.</td></tr>
+        <tr><td>Your own certificate</td><td>Open <b>Security options</b> and paste the CA certificate.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="note">You need a SQL Server login with a user name and password. Windows sign-in and Microsoft Entra
+    sign-in do not work yet.</p>
+    <h2 id="tables">3. Choose the tables</h2>
+    <p>Tick the tables that questions are answered from. AI cannot use any other table. Then open <b>Business context</b>
+    and explain what the names do not say, such as what <code>CUST_ST = 3</code> means or how you calculate margin.</p>
+    <h2 id="ask">4. Ask, and check the T-SQL</h2>
+    <p>Below each answer, <b>Show the query</b> opens the exact T-SQL. <b>Open in SQL Editor</b> lets you change it and
+    run it yourself. The editor lists every database and schema that your login can open. There you can also change data, if the login may,
+    and you confirm each change first.</p>
+    <figure>
+      <div class="cut"><div class="screen" style="--at:55%"><picture><source srcset="screenshots/sql-editor-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/sql-editor.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The SQL Editor with a tree of tables, a query and its rows"></picture></div></div>
+      <figcaption>The SQL Editor. This picture shows a PostgreSQL database; SQL Server looks the same.</figcaption>
+    </figure>
+    <h2 id="excel">With an Excel file</h2>
+    <p>One question can use SQL Server and an Excel file together, for example revenue against a sheet of targets. The rows
+    are matched on your computer. <a href="guide.html#several">How to ask several sources</a></p>
+    <h2 id="sent">What the AI provider sees</h2>
+    <p>It never gets your password or a connection. It receives your question, the names and descriptions of the chosen
+    tables, some sample values, and the first rows of the result. With an AI model on your own computer, nothing leaves it.
+    <a href="guide.html#privacy">What is sent when</a></p>
+    <p class="note">Using PostgreSQL, MySQL, MariaDB or MongoDB? The steps are nearly the same: <a href="guide.html#databases">connect a database</a>.</p>
+  </div>
+</main>
+
+<footer class="foot wrap">
+  <nav aria-label="More">
+    <a href="guide.html">Guide</a>
+    <a href="ask-questions-about-excel-file.html">Excel files</a>
+    <a href="chat-with-sql-server-database.html">SQL Server</a>
+    <a href="https://github.com/XenoraAI/data-myna">Source code</a>
+    <a href="https://github.com/XenoraAI/data-myna/issues/new/choose">Report a problem</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/SECURITY.md">Security</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/LICENSE">License: Apache 2.0</a>
+  </nav>
+  <p>DataMyna is a community project. It is not affiliated with or endorsed by the makers of the databases and AI
+  services it connects to. Their names and logos are trademarks of their owners.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

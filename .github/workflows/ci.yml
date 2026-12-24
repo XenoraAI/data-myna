@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: npm run setup
+      - run: npm run check
+      - run: node --test tests/*.test.ts
+      - run: npm run build
+      - name: Licenses of everything in the installers
+        run: node scripts/notices.mjs
+      - name: Known vulnerabilities # new ones appear without a change here, so this only warns
+        continue-on-error: true
+        run: npm audit --omit=dev && pipx run pip-audit==2.10.1 -r engine/requirements.txt
+
+  # The databases live for this job only, so their password is no secret.
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PG_TEST_URL: postgresql://postgres:Throwaway-${{ github.run_id }}@localhost:5432/postgres
+      MYSQL_TEST_URL: mysql://root:Throwaway-${{ github.run_id }}@localhost:3306/mysql
+      MARIADB_TEST_URL: mysql://root:Throwaway-${{ github.run_id }}@localhost:3307/mysql
+      MSSQL_TEST_URL: mssql://sa:Throwaway-${{ github.run_id }}@localhost:1433/master
+      MONGO_TEST_URL: mongodb://root:Throwaway-${{ github.run_id }}@localhost:27017/test?authSource=admin
+    services:
+      postgres:
+        image: postgres:17.7
+        env: { POSTGRES_PASSWORD: "Throwaway-${{ github.run_id }}" }
+        ports: ["5432:5432"]
+      mysql:
+        image: mysql:8.4.7
+        env: { MYSQL_ROOT_PASSWORD: "Throwaway-${{ github.run_id }}" }
+        ports: ["3306:3306"]
+      mariadb:
+        image: mariadb:11.4.9
+        env: { MARIADB_ROOT_PASSWORD: "Throwaway-${{ github.run_id }}" }
+        ports: ["3307:3306"]
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2025-CU1-ubuntu-22.04
+        env: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "Throwaway-${{ github.run_id }}" }
+        ports: ["1433:1433"]
+      mongo:
+        image: mongo:7.0.28
+        env: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: "Throwaway-${{ github.run_id }}" }
+        ports: ["27017:27017"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: "engine/requirements*.txt" }
+      - run: node scripts/engine.mjs venv
+      - run: engine/.venv/bin/python engine/tests/wait_for_servers.py
+      - run: node scripts/engine.mjs test
+
+  # The real app, driven by Playwright.
+  interface:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PG_TEST_URL: postgresql://postgres:Throwaway-${{ github.run_id }}@localhost:5432/postgres
+    services:
+      postgres:
+        image: postgres:17.7
+        env: { POSTGRES_PASSWORD: "Throwaway-${{ github.run_id }}" }
+        ports: ["5432:5432"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: npm run setup
+      - run: engine/.venv/bin/python engine/tests/wait_for_servers.py walk
+      - run: xvfb-run -a npm run test:app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: screenshots, path: test-results/, retention-days: 7 }
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.0 git --redact --no-banner /repo

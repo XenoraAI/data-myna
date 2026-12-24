@@ -1,0 +1,22 @@
+node_modules/
+dist/
+dist-electron/
+release/
+test-results/
+engine/.venv/
+engine/build/
+engine/dist/
+__pycache__/
+.pytest_cache/
+.DS_Store
+.env
+THIRD_PARTY_NOTICES.txt
+.env.*
+.ruff_cache/
+*.log
+*.tsbuildinfo
+
+# Settings of one person's coding assistant
+.claude/
+.cache/
+.dev/

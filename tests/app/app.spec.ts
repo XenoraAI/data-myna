@@ -1,0 +1,898 @@
+// One walk through the whole app with a stand-in AI server, taking pictures on the way (test-results/shots).
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+// @ts-expect-error: a plain script without types
+import { devApp } from "../../scripts/dev-app.mjs";
+
+const root = path.resolve(import.meta.dirname, "../..");
+const shots = path.join(root, "test-results", "shots");
+const userData = mkdtempSync(path.join(tmpdir(), "datamyna-test-"));
+const python = path.join(root, "engine", ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+let ai: ChildProcess, app: ElectronApplication, page: Page;
+const problems: string[] = [];
+
+async function open() {
+  const built = process.env.DM_APP; // the executable of a packaged app; without it, the app in this folder
+  app = await _electron.launch({ executablePath: built ?? devApp(), args: [...(process.platform === "linux" ? ["--no-sandbox"] : process.platform === "darwin" ? ["--use-mock-keychain"] /* a test never asks for your keychain */ : []), ...(built ? [] : ["."])], cwd: root, env: { ...process.env, DM_USER_DATA: userData, ...(process.platform === "win32" ? {} : { SHELL: "/bin/sh" }) /* keeps the tests out of your shell history */ } as Record<string, string> });
+  page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  page.on("pageerror", (e) => problems.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("status of 400")) problems.push(m.text()); });
+}
+const shot = async (name: string) => { await page.waitForTimeout(450); await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
+const logosLoad = async (count: number) => {
+  const logos = page.locator("main img");
+  await expect(logos).toHaveCount(count);
+  await expect.poll(() => logos.evaluateAll((all) => all.every((i) => (i as HTMLImageElement).naturalWidth > 0))).toBe(true);
+};
+const choose = async (menu: string, item: string, nth = 0) => {
+  await page.getByRole("button", { name: menu, exact: true }).click();
+  await page.getByRole("menuitem").filter({ hasText: item }).nth(nth).click();
+};
+/** A new query tab with this text. */
+const write = async (sql: string) => {
+  await page.getByRole("button", { name: "New query" }).click();
+  await page.getByLabel("Query", { exact: true }).fill(sql);
+};
+/** SQL straight to the test server, past the app. Once `second` is set: in the database that the walk makes there. */
+let second = false;
+const onServer = (...sql: string[]) => execFileSync(python, ["-c", `import json, os, sys, psycopg
+with psycopg.connect(os.environ["PG_TEST_URL"], autocommit=True, **({"dbname": "dm_walk_second"} if sys.argv[2] == "true" else {})) as c:
+    for s in json.loads(sys.argv[1]): c.execute(s)`, JSON.stringify(sql), String(second)]);
+const saveAs = (file: string) => app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, file);
+const questionsSent = async () => (await (await fetch("http://127.0.0.1:9999/seen")).json()).seen;
+const nav = (name: string) => page.getByRole("complementary").getByRole("button", { name }).first().click();
+
+test.describe.configure({ mode: "serial" });
+test.beforeAll(async () => {
+  mkdirSync(shots, { recursive: true });
+  ai = spawn(python, [path.join(root, "engine/tests/fake_ai.py"), "9999"]);
+  await open();
+});
+test.afterAll(async () => {
+  await app?.close();
+  ai?.kill();
+  if (second) { second = false; onServer("drop database if exists dm_walk_second with (force)"); }
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
+});
+
+test("first start: connect a model and the sample data", async () => {
+  await expect(page.getByRole("heading", { name: "Welcome to DataMyna" })).toBeVisible();
+  await shot("01-welcome");
+  await page.getByRole("button", { name: "Add an API key" }).click();
+  const local = page.getByRole("listitem").filter({ hasText: "Local or custom server" });
+  await local.getByRole("button", { name: "Connect" }).click();
+  // A server that is not on this computer: asked first, and nothing goes there before.
+  await local.getByLabel("Server address").fill("http://192.168.250.250:11434/v1");
+  await local.getByRole("button", { name: "Check and save" }).click();
+  await expect(local.getByRole("alert")).toContainText("is another computer in your private network");
+  await expect(local.getByRole("button", { name: "Use this address" })).toBeVisible();
+  await shot("67-network-address");
+  await local.getByLabel("Server address").fill("http://127.0.0.1:9999/v1");
+  await expect(local.getByRole("alert")).toHaveCount(0);
+  await local.getByLabel("API key").fill("wrong");
+  await local.getByRole("button", { name: "Check and save" }).click();
+  await expect(local.getByRole("alert")).toBeVisible();
+  await local.getByLabel("API key").fill("test-key");
+  await local.getByRole("button", { name: "Check and save" }).click();
+  await expect(local.getByText("Ready")).toBeVisible();
+  await logosLoad(5);
+  await shot("02-settings");
+  await nav("New question");
+  await page.getByRole("button", { name: "Try it with sample data" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Total order amount by month" })).toBeVisible();
+  await shot("68-ask-starters");
+  expect(await questionsSent()).toBe(0); // the page made these itself
+  await page.getByRole("button", { name: "Suggest questions with AI" }).click();
+  await expect(page.getByRole("button", { name: "Revenue by month" })).toBeVisible();
+  expect(await questionsSent()).toBe(1);
+  await shot("03-ask");
+});
+
+test("ask, follow up, investigate and open the query", async () => {
+  await page.getByRole("button", { name: "Revenue by month" }).click();
+  await expect(page.locator("canvas").first()).toBeVisible();
+  await expect(page.getByText("is the highest, at")).toBeVisible();
+  await shot("04-answer");
+  await page.getByRole("button", { name: "Show the query" }).click();
+  const terminal = page.locator("article").getByRole("button", { name: "Open terminal" });
+  await expect(terminal).toBeVisible();
+  await terminal.scrollIntoViewIfNeeded();
+  await shot("04-answer-query");
+  await page.getByRole("radio", { name: "Table" }).click();
+  await expect(page.getByRole("row").nth(3)).toBeVisible();
+  await page.getByRole("button", { name: /Mark as correct/ }).click();
+  await expect(page.getByText("Marked as correct").first()).toBeVisible();
+  await page.getByLabel("Your question").fill("Top 10 customers by revenue");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("article")).toHaveCount(2);
+  await expect(page.locator("article").nth(1).locator("canvas").first()).toBeVisible();
+  await shot("05-follow-up");
+  await page.getByRole("radio", { name: "Investigate" }).click();
+  await page.getByLabel("Your question").fill("Predict revenue for the next 3 months");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Revenue should keep growing")).toBeVisible({ timeout: 60_000 });
+  await shot("06-investigate");
+  await page.locator("article").nth(0).getByRole("button", { name: "Open in SQL Editor" }).click();
+  await expect(page.getByLabel("Query", { exact: true })).toContainText(/strftime/i);
+  await page.getByRole("button", { name: "Back to chat" }).click();
+  await expect(page.locator("article")).toHaveCount(3);
+});
+
+test("an answer that was cut says so", async () => {
+  await nav("New question");
+  await page.getByLabel("Your question").fill("List every order");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Only the first 5,000 rows are shown/)).toBeVisible();
+  await expect(page.locator("canvas").first()).toBeVisible();
+  await shot("56-cut");
+  await page.getByRole("radio", { name: "Table" }).click();
+  await expect(page.getByText(/^Only the first 5,000 rows are shown/)).toBeVisible();
+  // Saved with the chat: still there when it is opened again.
+  await page.reload();
+  await page.getByRole("complementary").getByRole("button", { name: "List every order" }).first().click();
+  await expect(page.getByText(/^Only the first 5,000 rows are shown/)).toBeVisible();
+});
+
+test("stop a question", async () => {
+  await nav("New question");
+  await page.getByLabel("Your question").fill("slow one");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Writing the query and reading your data")).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Stop" }).dblclick(); // the second click must do nothing
+  await expect(page.getByText(/^Stopped\./)).toBeVisible({ timeout: 500 });
+  await shot("65-stopped");
+  // The next question works at once, and the stopped one never gets an answer.
+  await page.getByRole("button", { name: "Ask again" }).click();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByLabel("Your question").fill("How many orders are there?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("table").or(page.getByRole("img")).first()).toBeVisible();
+  await expect(page.getByText(/^Stopped\./)).toHaveCount(1);
+  // Also when another chat is shown meanwhile.
+  await nav("New question");
+  await page.getByLabel("Your question").fill("slow one more");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  await page.getByRole("button", { name: "slow one", exact: true }).click();
+  await expect(page.getByText(/^Stopped\./)).toHaveCount(1);
+  await page.getByRole("button", { name: "slow one more", exact: true }).click();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByText(/^Stopped\./)).toBeVisible({ timeout: 500 });
+});
+
+test("SQL Editor: run, error, fix, save, chart", async () => {
+  await nav("SQL Editor");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByLabel("Results").getByRole("row").nth(3)).toBeVisible();
+  await expect(page.getByRole("button", { name: "orders", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "orders", exact: true }).click();
+  await shot("07-editor");
+  await expect(page.getByRole("radio", { name: "Tables" })).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  const show = page.getByRole("button", { name: "Show sidebar" }).last();
+  await shot("07-editor-wide");
+  if (process.platform === "darwin") expect((await show.boundingBox())!.x).toBeGreaterThan(76); // clear of the window's own buttons
+  await show.click();
+  await page.getByRole("radio", { name: "Chart" }).click();
+  await expect(page.getByLabel("Results").locator("canvas").first()).toBeVisible();
+  await shot("08-editor-chart");
+  await page.getByRole("radio", { name: "Table", exact: true }).click();
+
+  // The terminal opens from a result, with the query on the clipboard and nothing typed.
+  const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+  await page.getByRole("button", { name: "Open terminal" }).click();
+  await expect(page.getByText("The query is copied. Paste it in the terminal.")).toBeVisible();
+  expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toMatch(/strftime/i);
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), copied); // the clipboard is the developer's own
+  const panel = page.getByRole("region", { name: "Terminal" });
+  const output = panel.locator(".xterm-rows").filter({ visible: true });
+  await expect(output).toContainText(/\S/);
+  expect(await output.textContent()).not.toMatch(/strftime/i);
+  await page.keyboard.type("echo xen$((40+2))"); // the same in PowerShell
+  await page.keyboard.press("Enter");
+  await expect(output).toContainText("xen42");
+  await page.keyboard.type(process.platform === "win32" ? "(gci env:DM_*).Count" : 'echo "left:$(env | grep -c ^DM_)"');
+  await page.keyboard.press("Enter");
+  await expect(output).toContainText(process.platform === "win32" ? /^0/m : "left:0");
+  await shot("20-terminal");
+  await panel.getByRole("button", { name: "Hide terminal" }).click();
+  await expect(panel).toBeHidden();
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById("terminal")!.click());
+  await expect(output).toContainText("xen42");
+  await panel.getByRole("button", { name: "New terminal" }).click();
+  await expect(panel.getByRole("tab")).toHaveCount(2);
+  await expect(output).toContainText(/\S/);
+  await expect(output).not.toContainText("xen42");
+  await page.keyboard.type("exit"); // a shell that ends closes its tab
+  await page.keyboard.press("Enter");
+  await expect(panel.getByRole("tab")).toHaveCount(1);
+  await expect(output).toContainText("xen42");
+  if (process.platform !== "win32") { // a flood neither freezes the window nor is lost
+    await page.keyboard.type("yes | head -c 3000000; echo flood$((1+1))");
+    await page.keyboard.press("Enter");
+    await expect(output).toContainText("flood2");
+  }
+  await panel.getByRole("button", { name: "End this terminal" }).click();
+  await expect(panel).toHaveCount(0);
+
+  await page.getByRole("button", { name: "New query" }).click();
+  await page.getByRole("button", { name: "Ask in chat" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await nav("SQL Editor");
+  const code = page.getByLabel("Query", { exact: true });
+  await code.click();
+  await page.keyboard.type("select 1 as one; select 2 as two");
+  await page.keyboard.press("ControlOrMeta+Enter"); // only the statement at the cursor
+  await expect(page.getByRole("columnheader", { name: "two" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "one" })).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("select * from ordrs");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await shot("09-editor-error");
+  await page.getByRole("button", { name: "Fix with AI" }).click();
+  await expect(code).toContainText(/strftime/i);
+  await page.getByRole("button", { name: "Explain" }).click();
+  await page.getByRole("menuitem", { name: "Explain with AI" }).click();
+  await expect(page.getByText("This adds up order value")).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByLabel("Name").fill("Monthly revenue");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tab", { name: "Monthly revenue" })).toBeVisible();
+  await page.getByRole("radio", { name: "Saved" }).click();
+  await expect(page.getByRole("button", { name: "Monthly revenue", exact: true })).toBeVisible();
+  await page.getByRole("radio", { name: "History" }).click();
+  await expect(page.getByText(", failed").first()).toBeVisible();
+});
+
+test("SQL Editor: run all, sort, filter, copy, export, plan, format, files, structure", async () => {
+  const results = page.getByLabel("Results", { exact: true });
+  const code = page.getByLabel("Query", { exact: true });
+  const cells = results.locator("tbody td:nth-child(2)");
+  await nav("SQL Editor");
+  await page.getByRole("radio", { name: "Tables" }).click();
+  await write("select * from (values (2, 'b;b'), (10, 'a'), (null, 'c')) t(n, s); -- one; two\nselect nmae from orders;\nselect 3 as three");
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  const statements = page.getByRole("tablist", { name: "Statements" }).getByRole("tab");
+  await expect(statements).toHaveCount(3);
+  await expect(results.getByRole("alert")).toBeVisible(); // the one that failed is shown first
+  await expect(code.locator(".cm-failed-word")).toHaveText("nmae");
+  await expect(statements.nth(2).getByLabel("Not run")).toBeVisible();
+  await shot("21-run-all");
+  await statements.nth(0).click();
+  await expect(cells).toHaveText(["2", "10", "NULL"]);
+  const heading = results.getByRole("columnheader", { name: "n", exact: true });
+  await heading.getByRole("button").click();
+  await heading.getByRole("button").click();
+  await expect(cells).toHaveText(["10", "2", "NULL"]);
+  await page.getByLabel("Filter these rows").fill("b;");
+  await expect(cells).toHaveText(["2"]);
+  const before = await app.evaluate(({ clipboard }) => clipboard.readText());
+  await choose("Copy", "INSERT statements");
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe("INSERT INTO table_name (n, s) VALUES (2, 'b;b');");
+  await page.getByLabel("Filter these rows").fill("");
+  await results.getByRole("cell", { name: "10", exact: true }).click();
+  await results.getByRole("cell", { name: "b;b" }).click({ modifiers: ["Shift"] });
+  await choose("Copy", "Rows with headings");
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe("n\ts\n10\ta\n2\tb;b");
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), before);
+
+  const file = path.join(userData, "all.csv");
+  await write("select range as n from range(30000)");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(results.getByText(/^First 1,000 rows/)).toBeVisible();
+  await saveAs(file);
+  await choose("Export", "CSV", 1); // all rows of the query
+  await expect(page.getByText("30,000 rows saved to all.csv")).toBeVisible();
+  expect(readFileSync(file, "utf8").trim().split("\n")).toHaveLength(30001);
+  await choose("Export", "JSON");
+  await expect.poll(() => existsSync(path.join(userData, "all.csv.json"))).toBe(true); // the ending always fits the kind
+
+  await choose("Explain", "Query plan");
+  await expect(results.getByText("Query plan. The query was not run.")).toBeVisible();
+  await shot("22-plan");
+  await write("-- keep me\nselect a,b from t where x=1");
+  await choose("More", "Format");
+  await expect(code).toContainText("SELECT");
+  await expect(code).toContainText("-- keep me");
+  const sql = path.join(userData, "mine.sql");
+  await saveAs(sql);
+  await choose("More", "Save as a .sql file…");
+  await expect.poll(() => existsSync(sql) && readFileSync(sql, "utf8")).toContain("-- keep me");
+  writeFileSync(sql, "select 'from a file' as x");
+  await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, sql);
+  await choose("More", "Open a .sql file…");
+  await expect(page.getByRole("tab", { name: "mine", exact: true })).toBeVisible();
+  await expect(code).toHaveText("select 'from a file' as x");
+  await choose("More", "Find and replace");
+  await page.getByPlaceholder("Find", { exact: true }).fill("file");
+  await shot("23-find");
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "orders", exact: true }).click({ button: "right" });
+  await shot("24-table-menu");
+  await page.getByRole("menuitem", { name: "UPDATE" }).click();
+  await expect(code).toContainText("update orders");
+  await page.getByRole("button", { name: "orders", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Structure" }).click();
+  await expect(page.getByRole("heading", { name: "CREATE statement" })).toBeVisible();
+  await shot("25-structure");
+});
+
+test("add a CSV file and change a data source", async () => {
+  const csv = path.join(userData, "Shop Visits.csv");
+  writeFileSync(csv, "Day,Visitors,City\n2026-01-01,120,Pune\n2026-01-02,95,Mumbai\n2026-01-03,143,Pune\n");
+  await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, csv);
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await logosLoad(5);
+  await shot("10-add-source");
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await page.getByRole("button", { name: "Preview 3 columns" }).click();
+  await shot("11-add-files");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await nav("Data sources");
+  await shot("12-sources");
+  await page.getByRole("button", { name: /Shop Visits/ }).click();
+  await page.getByRole("tab", { name: "Business context" }).click();
+  await expect(page.getByLabel("Business context").last()).toContainText("shop_visits");
+  await shot("13-context");
+  await page.getByRole("tab", { name: "Answers" }).click();
+  await page.getByLabel("Instructions").fill("The week starts on Monday.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved", { exact: true }).last()).toBeVisible();
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: "PostgreSQL" }).click();
+  await page.getByLabel("Port", { exact: true }).fill("1");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Enter the user name.");
+  await page.getByLabel("User name").fill("ann");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("status")).toContainText("Nothing is listening on localhost port 1. Check that PostgreSQL is running.");
+  await shot("14-connect-failed");
+});
+
+test("loaded files are a SQL database: edit, make tables, load again, undo", async () => {
+  const csv = path.join(userData, "stock.csv"), other = path.join(userData, "shops.csv");
+  const text = "item,pieces\nLamp,4\nLamp,4\nMug,9\n";
+  writeFileSync(csv, text);
+  writeFileSync(other, "shop,city\nNorth,Pune\n");
+  await app.evaluate(({ dialog }, files) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files }); }, [csv, other]);
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await page.route("**/files/preview", async (route) => { if (route.request().postData()?.includes("shops.csv")) await page.waitForTimeout(1500); await route.continue(); });
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Warehouse"); // while the second file is still being read
+  await expect(page.getByText("shops.csv")).toBeVisible();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Warehouse");
+  await page.unroute("**/files/preview");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await shot("32-files-ask-or-edit");
+  await nav("SQL Editor"); // it shows the new files, not the source of the last tab
+  await expect(page.getByRole("button", { name: "stock", exact: true })).toBeVisible();
+  await nav("New question");
+  await page.getByRole("button", { name: "Open in SQL Editor" }).click();
+  const results = page.getByLabel("Results", { exact: true }), dialog = page.getByRole("dialog");
+  const table = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(table("stock")).toBeVisible();
+  await expect(table("shops")).toBeVisible();
+
+  await write("create table few as select * from stock where pieces < 5; create view mugs as select * from stock where item = 'Mug'");
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await expect(dialog).toContainText("Changes are saved in DataMyna. Your files stay as they are.");
+  await shot("33-files-confirm");
+  await dialog.getByRole("button", { name: "Run 2 changes" }).click();
+  await expect(table("few")).toBeVisible();
+  await page.getByRole("button", { name: "Views" }).click();
+  await expect(table("mugs")).toBeVisible();
+
+  await table("stock").dblclick();
+  await expect(results.getByRole("cell", { name: "Mug" })).toBeVisible();
+  await page.getByRole("button", { name: "Edit rows" }).click();
+  await expect(results.getByRole("columnheader", { name: "_row" })).toHaveCount(0);
+  await expect(results.locator("tbody tr").first().locator("td")).toHaveCount(3); // the number and two columns, not the key of the row
+  await results.locator("tbody tr").nth(1).locator("td").nth(2).dblclick(); // one of two equal rows
+  await page.getByLabel("Edit pieces").fill("40");
+  await page.keyboard.press("Enter");
+  await shot("34-files-edit-rows");
+  await page.getByRole("button", { name: "Review 1 change" }).click();
+  await expect(dialog).not.toContainText("Your files stay"); // said once
+  await dialog.getByRole("button", { name: "Run the change" }).click();
+  await expect(page.getByText("1 change saved")).toBeVisible();
+  await expect(results.getByRole("cell", { name: "40", exact: true })).toHaveCount(1);
+  await expect(results.getByRole("cell", { name: "4", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Done" }).click();
+  expect(readFileSync(csv, "utf8")).toBe(text);
+
+  const stocked = async (n: number) => {
+    await nav("SQL Editor");
+    await write("select count(*) as n from stock where pieces = 40");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(results.locator("tbody td:nth-child(2)")).toHaveText([String(n)]);
+    await nav("Data sources");
+    await page.getByRole("button", { name: /Warehouse/ }).click();
+  };
+  await stocked(1);
+  await expect(page.getByText("Changed in the SQL Editor")).toHaveCount(1);
+  const again = async (answer: string) => {
+    await choose("More", "Load the files again");
+    await expect(dialog).toContainText("You changed stock in the SQL Editor.");
+    await shot("35-files-replace");
+    await dialog.getByRole("button", { name: answer }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await again("Keep my changes");
+  await stocked(1);
+  await again("Load and lose them");
+  await expect(page.getByText("Files loaded again")).toBeVisible();
+  await expect(page.getByText("Changed in the SQL Editor")).toHaveCount(0);
+  await shot("36-files-tab");
+  await stocked(0);
+  await page.getByRole("button", { name: "Undo the last load" }).click();
+  await expect(page.getByText("The last load was undone")).toBeVisible();
+  await stocked(1);
+
+  const mine = page.getByRole("checkbox", { name: /^few/ }); // a table of their own, for questions
+  await expect(mine).not.toBeChecked();
+  await mine.click();
+  await page.getByRole("button", { name: "Save tables" }).click();
+  await expect(page.getByText("Tables saved")).toBeVisible();
+  await expect(mine).toBeChecked();
+
+  await page.getByRole("checkbox", { name: /^Read-only/ }).click();
+  await expect(page.getByText("Read-only is on")).toBeVisible();
+  await nav("SQL Editor");
+  await write("delete from stock");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(results.getByRole("alert")).toContainText("Read-only is on for the database Warehouse");
+});
+
+test("describe with AI goes to Business context", async () => {
+  const csv = path.join(userData, "slow_moves.csv");
+  writeFileSync(csv, "day,moves\n2026-01-01,12\n2026-01-02,9\n");
+  await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, csv);
+  let asked = 0;
+  page.on("request", (r) => { if (r.url().endsWith("/describe") && r.method() === "POST") asked++; });
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await page.getByRole("checkbox").last().click(); // without the AI for now
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await nav("Data sources");
+  await page.getByRole("button", { name: /slow moves/ }).click();
+  const context = page.getByRole("tab", { name: "Business context" });
+  await page.getByRole("button", { name: "Describe tables with AI" }).click();
+  await expect(context).toHaveAttribute("aria-selected", "true", { timeout: 1000 });
+  await expect(page.getByText(/^AI is describing your tables/)).toBeVisible();
+  await shot("61-describing");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("Stopped. Nothing was changed.")).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  // Another screen, and back: it goes on, once, and the result is there.
+  await nav("New question");
+  await nav("Data sources");
+  await page.getByRole("button", { name: /slow moves/ }).click();
+  await expect(context).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(/^New descriptions were added and saved/)).toBeVisible();
+  await expect(page.getByLabel("Business context").last()).toContainText("How many were moved.");
+  expect(asked).toBe(2);
+  await shot("62-described");
+  // The focus ring is for the Tab key, also when another key follows a mouse click.
+  const ring = () => context.evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el, "::before").outlineStyle].join());
+  await context.click();
+  await page.keyboard.press("Shift");
+  expect(await ring()).toBe("none,none");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  expect(await ring()).toBe("none,solid");
+  await shot("63-focus-ring");
+  await context.click();
+});
+
+test("one question about two data sources", async () => {
+  const csv = path.join(userData, "category_targets.csv");
+  writeFileSync(csv, "category,target\nsports ,12000000\nOutdoor,5000000\nKITCHEN,7000000\nHome,2500000\nGarden,500000\n");
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, csv);
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Targets 2026");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await nav("Data sources");
+  await page.getByRole("button", { name: /Targets 2026/ }).click();
+  await page.getByRole("tab", { name: "Answers" }).click();
+  await page.getByLabel("Currency").selectOption("INR"); // as the sample shop
+  await page.getByRole("button", { name: "Save" }).click();
+  await nav("New question");
+  await choose("Targets 2026", "Sample shop");
+  await choose("Sample shop", "Targets 2026", -1); // under "Together with"
+  await expect(page.getByRole("button", { name: "Sample shop + Targets 2026" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Investigate" })).toHaveCount(0);
+  await page.getByLabel("Your question").fill("How does revenue compare with the target of each category?");
+  await shot("50-two-sources");
+  const asked: { sendTo?: object }[] = [];
+  await page.route("**/ask", async (route) => {
+    asked.push(route.request().postDataJSON());
+    if (asked.length > 1) return route.continue();
+    await route.fulfill({ contentType: "application/x-ndjson", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ type: "result", result: {
+      question: "", status: "model_needed", attempts: [], localOnly: [{ id: "targets", name: "Targets 2026", model: "the local model llama", gone: false }], localModel: "custom/llama",
+      cloud: { provider: "anthropic", name: "Anthropic", model: "anthropic/claude-opus-5-6" } } }) + "\n" });
+  });
+  await page.keyboard.press("Enter");
+  // The walk has no cloud provider. The engine's part has its own tests; here its question to the person is played.
+  await expect(page.getByText("Send Targets 2026 to Anthropic?")).toBeVisible();
+  await shot("57-local-or-cloud");
+  await page.evaluate(() => { document.documentElement.classList.toggle("dark"); });
+  await shot("58-dark-local-or-cloud");
+  await page.evaluate(() => { document.documentElement.classList.toggle("dark"); });
+  await page.getByRole("button", { name: /^Use the local model/ }).click();
+  await expect(page.getByText("Do these columns hold the same thing?")).toBeVisible();
+  expect(asked.at(-1)!.sendTo).toMatchObject({ provider: "custom", sources: ["targets"] });
+  await expect(page.getByText("llama, for this chat")).toBeVisible();
+  await shot("51-confirm-match");
+  await page.getByRole("button", { name: "Yes, use this" }).click();
+  await expect(page.locator("canvas").first()).toBeVisible();
+  await page.getByRole("button", { name: /How this was answered/ }).click();
+  await expect(page.getByText("4 of 5 values from Targets 2026 matched")).toBeVisible();
+  const flip = () => page.evaluate(() => { document.documentElement.classList.toggle("dark"); });
+  await shot("52-two-sources-answer");
+  await page.getByText("Put together on this computer").scrollIntoViewIfNeeded();
+  await shot("53-how-answered");
+  await flip();
+  await shot("54-dark-how-answered");
+  await flip();
+  // Confirmed once: a follow-up does not ask again. The match can be seen, and forgotten.
+  await page.getByLabel("Your question").fill("And without Garden?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /How this was answered/ })).toHaveCount(2);
+  await page.getByRole("button", { name: /How this was answered/ }).last().click();
+  await page.getByRole("button", { name: "Show the query" }).nth(1).click();
+  await page.getByRole("button", { name: "Open in SQL Editor" }).click();
+  await expect(page.getByLabel("Query", { exact: true })).toContainText("category_targets");
+  await choose("Targets 2026", "Sample shop"); // the next steps start from there
+  await nav("Data sources");
+  await page.getByRole("button", { name: /Targets 2026/ }).click();
+  await page.getByRole("tab", { name: "Business context" }).click();
+  await expect(page.getByRole("heading", { name: "Matches with other sources" })).toBeVisible();
+  await page.getByRole("button", { name: /Forget the match/ }).scrollIntoViewIfNeeded();
+  await shot("55-matches");
+  await page.getByRole("button", { name: /Forget the match/ }).click();
+  await expect(page.getByRole("heading", { name: "Matches with other sources" })).toHaveCount(0);
+  await nav("New question"); // starts with one source again
+  await expect(page.getByRole("button", { name: "Sample shop", exact: true })).toBeVisible();
+});
+
+test("a real PostgreSQL database", async () => {
+  test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: "PostgreSQL" }).click();
+  await page.getByRole("radio", { name: "Connection string" }).click();
+  await page.getByLabel("Connection string").last().fill(process.env.PG_TEST_URL!);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("heading", { name: "Choose tables" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Name" }).fill("Test database");
+  await shot("17-choose-tables");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  // From the Tables tab, with a table choice that is not saved yet: it is saved first.
+  await nav("Data sources");
+  await page.getByRole("button", { name: /Test database/ }).click();
+  const [count, first] = [page.getByText(/^\d+ of \d+ chosen$/), page.getByRole("tabpanel").getByRole("checkbox").nth(1)];
+  const before = await count.textContent();
+  await first.click();
+  await expect(count).not.toHaveText(before!);
+  const left = await count.textContent();
+  await page.getByRole("button", { name: "Describe with AI" }).click();
+  await expect(page.getByRole("tab", { name: "Business context" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel").getByRole("status")).toContainText(/description|nothing to add/);
+  await shot("64-described-tables");
+  await page.getByRole("tab", { name: "Tables" }).click();
+  await expect(count).toHaveText(left!);
+  await first.click();
+  await page.getByRole("button", { name: "Save tables" }).click();
+  await expect(page.getByText("Tables saved")).toBeVisible();
+  await nav("SQL Editor");
+  await page.getByRole("button", { name: "New query" }).click();
+  if (await page.getByRole("main").getByRole("button", { name: "Sample shop" }).count()) await choose("Sample shop", "Test database"); // a new tab stays on the data of the last one
+  await page.getByLabel("Query", { exact: true }).click();
+  await page.keyboard.type("select version() as version, 12.50::numeric as price, now() as at");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.getByRole("columnheader", { name: "price" })).toBeVisible();
+});
+
+test("connect without a database name, choose it, and change it later", async () => {
+  test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
+  const at = new URL(process.env.PG_TEST_URL!);
+  onServer("drop database if exists dm_walk_pick with (force)", "create database dm_walk_pick");
+  try {
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await page.getByRole("button", { name: "PostgreSQL" }).click();
+    await page.getByLabel("Host").fill(at.hostname);
+    await page.getByLabel("Port", { exact: true }).fill(at.port);
+    await page.getByLabel("User name").fill(at.username);
+    await page.getByLabel("Password").fill(at.password);
+    await shot("40-connect");
+    await page.getByRole("button", { name: "Connect" }).click();
+    await expect(page.getByRole("heading", { name: "Choose a database" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("textbox", { name: "Schema" })).toHaveValue("public");
+    await expect(page.getByRole("radio", { name: "template1" })).toHaveCount(0);
+    await shot("41-choose-database");
+    const flip = () => page.evaluate(() => { document.documentElement.classList.toggle("dark"); });
+    await flip();
+    await shot("43-dark-choose-database");
+    await flip();
+    await page.getByLabel("Find a database").fill("PICK");
+    await expect(page.getByRole("radio")).toHaveCount(1);
+    await page.getByLabel("Find a database").fill("");
+    await page.getByRole("radio", { name: "postgres" }).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("heading", { name: "Choose tables" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("postgres");
+    await page.getByRole("textbox", { name: "Name" }).fill("Picked");
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+    await nav("Data sources");
+    await page.getByRole("button", { name: /Picked/ }).click();
+    await page.getByRole("tab", { name: "Connection" }).click();
+    await page.getByRole("button", { name: "Choose from the server" }).click();
+    await page.getByRole("dialog").getByRole("radio", { name: "dm_walk_pick" }).check();
+    await shot("42-change-database");
+    await page.getByRole("button", { name: "Choose", exact: true }).click();
+    await expect(page.getByLabel("Database", { exact: true })).toHaveValue("dm_walk_pick");
+    await page.getByRole("button", { name: "Test", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Sign in" })).toBeVisible();
+    await page.getByRole("main").getByRole("button", { name: "More" }).click(); // chats have one too
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
+    await expect(page.getByRole("button", { name: /Test database/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Picked/ })).toHaveCount(0);
+    await nav("SQL Editor");
+  } finally { onServer("drop database if exists dm_walk_pick with (force)"); }
+});
+
+test("changes: confirmed one by one, refused while Read-only is on, and rows edited in the grid", async () => {
+  test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
+  const results = page.getByLabel("Results", { exact: true });
+  const dialog = page.getByRole("dialog");
+  await write("drop table if exists dm_walk");
+  await page.keyboard.press("ControlOrMeta+Enter"); // no switch first: it asks
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await nav("Data sources");
+  await page.getByRole("button", { name: /Test database/ }).click();
+  await page.getByRole("tab", { name: "Connection" }).click();
+  const readOnly = page.getByRole("checkbox", { name: /^Read-only/ });
+  await expect(readOnly).not.toBeChecked();
+  await readOnly.click();
+  await expect(readOnly).toBeChecked();
+  await shot("26-read-only");
+  await nav("SQL Editor");
+  await page.getByLabel("Query", { exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(results.getByRole("alert")).toContainText("Read-only is on");
+  await expect(dialog).toHaveCount(0);
+  await shot("26b-read-only-editor");
+  await page.getByRole("button", { name: "Read-only", exact: true }).click();
+  await dialog.getByRole("button", { name: "Turn off Read-only" }).click();
+  await expect(page.getByRole("button", { name: "Read-only", exact: true })).toHaveCount(0);
+  await write("drop table if exists dm_walk; create table dm_walk (id int primary key, name text not null, note text); insert into dm_walk values (1, 'one', null), (2, 'two', 'x'), (3, 'three', 'y')");
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  const go = dialog.getByRole("button", { name: "Run 3 changes" });
+  await expect(go).toBeDisabled();
+  await shot("27-confirm-changes");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("Run a query to see its rows.")).toBeVisible();
+  await page.getByLabel("Query", { exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await dialog.getByLabel("Type dm_walk to confirm").fill("dm_walk");
+  await go.click();
+  await expect(results.getByText(/^3 rows changed/).first()).toBeVisible();
+
+  const table = page.getByRole("button", { name: "dm_walk", exact: true });
+  await expect(table).toBeVisible(); // the list of tables was read again
+  await table.dblclick();
+  await expect(results.getByRole("cell", { name: "three" })).toBeVisible();
+  await page.getByRole("button", { name: "Edit rows" }).click();
+  await results.getByRole("cell", { name: "one", exact: true }).dblclick();
+  await page.getByLabel("Edit name").fill("it's 1");
+  await page.keyboard.press("Enter");
+  await results.getByRole("cell", { name: "three", exact: true }).click();
+  await page.getByRole("button", { name: "Delete rows" }).click();
+  await page.getByRole("button", { name: "Add row" }).click();
+  await results.locator("tbody tr").nth(3).locator("td").nth(1).dblclick();
+  await page.getByLabel("Edit id").fill("4");
+  await page.keyboard.press("Enter");
+  await results.locator("tbody tr").nth(3).locator("td").nth(2).dblclick();
+  await page.getByLabel("Edit name").fill("four");
+  await page.keyboard.press("Enter");
+  await shot("28-edit-rows");
+  await page.getByRole("button", { name: "Review 3 changes" }).click();
+  await expect(dialog).toContainText("it''s 1");
+  await shot("29-review-rows");
+  await dialog.getByRole("button", { name: "Run 3 changes" }).click();
+  await expect(page.getByText("3 changes saved")).toBeVisible();
+  await expect(results.getByRole("cell", { name: "it's 1" })).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(results.getByRole("cell", { name: "four" })).toBeVisible();
+  await expect(results.getByRole("cell", { name: "three" })).toHaveCount(0);
+
+  await page.getByRole("radio", { name: "History" }).click();
+  await expect(page.getByText("changed data").first()).toBeVisible();
+  await shot("30-history");
+  await page.getByRole("radio", { name: "Tables" }).click();
+  await page.getByRole("button", { name: "Indexes" }).click();
+  await page.getByRole("button", { name: /^dm_walk_pkey/ }).click();
+  await expect(page.getByRole("heading", { name: "CREATE statement" })).toBeVisible();
+  await shot("31-structure-postgres");
+  await write("drop table dm_walk");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await dialog.getByLabel("Type dm_walk to confirm").fill("dm_walk");
+  await dialog.getByRole("button", { name: "Run the change" }).click();
+  await expect(table).toHaveCount(0);
+});
+
+test("other databases and schemas: browse, run there, change data there", async () => {
+  test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
+  onServer("drop database if exists dm_walk_second with (force)", "create database dm_walk_second");
+  second = true;
+  onServer("create table city (id int primary key, name text)", "insert into city values (1, 'second city')", "create schema archive", "create schema nothing_here",
+    "create table archive.old_city (id int primary key, name text)", "insert into archive.old_city values (1, 'old city')");
+  const results = page.getByLabel("Results", { exact: true }), dialog = page.getByRole("dialog");
+  const other = page.getByRole("button", { name: "Database dm_walk_second" }), archive = page.getByRole("button", { name: "Schema archive" });
+  const runsIn = page.getByRole("button", { name: "Runs in" });
+  await page.getByRole("button", { name: "Read the tables again" }).click();
+  await expect(other).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Schema public" })).toHaveAttribute("aria-expanded", "true"); // the source's own place is open
+  await expect(page.getByRole("button", { name: "Schema pg_catalog" })).toHaveCount(0);
+  await other.click();
+  await archive.click();
+  await page.getByRole("button", { name: "Schema nothing_here" }).click();
+  await expect(page.getByText("No tables.")).toBeVisible();
+  await page.getByRole("button", { name: "old_city", exact: true }).dblclick();
+  await expect(results.getByRole("cell", { name: "old city" })).toBeVisible();
+  await expect(runsIn).toContainText("dm_walk_second / public");
+  await expect(page.getByLabel("Ask AI")).toBeDisabled();
+  await shot("34-databases");
+
+  await archive.click({ button: "right" });
+  await shot("35-schema-menu");
+  await page.getByRole("menuitem", { name: "New query here" }).click();
+  await expect(runsIn).toContainText("dm_walk_second / archive");
+  await page.getByRole("button", { name: "Make dm_walk_second read-only" }).click();
+  await expect(page.getByRole("button", { name: "Read-only", exact: true })).toBeVisible();
+  await page.getByLabel("Query", { exact: true }).fill("update old_city set name = 'new' where id = 1");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(results.getByRole("alert")).toContainText("dm_walk_second");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Read-only", exact: true }).click();
+  await expect(dialog.getByRole("heading")).toHaveText("Turn off Read-only for dm_walk_second?");
+  await dialog.getByRole("button", { name: "Turn off Read-only" }).click();
+  await expect(page.getByRole("button", { name: "Make dm_walk_second read-only" })).toBeVisible();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(dialog.getByRole("heading")).toHaveText("Run this change in dm_walk_second?");
+  await shot("36-confirm-in-database");
+  await dialog.getByRole("button", { name: "Run the change" }).click();
+  await expect(results.getByText(/^1 row changed/).first()).toBeVisible();
+
+  await runsIn.click();
+  await shot("37-runs-in");
+  await page.keyboard.press("Escape");
+  await page.getByRole("searchbox", { name: "Filter" }).fill("old_ci");
+  await expect(page.getByRole("button", { name: "old_city", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Schema nothing_here" })).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Filter" }).fill("");
+  await choose("Tree options", "Show system schemas");
+  await expect(page.getByRole("button", { name: "Schema pg_catalog" }).first()).toBeVisible();
+  await choose("Tree options", "Show system schemas");
+  await page.getByRole("radio", { name: "History" }).click();
+  await page.getByRole("button", { name: /update old_city/ }).first().click();
+  await expect(runsIn).toContainText("dm_walk_second / archive"); // the history knows where it ran
+  await page.getByRole("radio", { name: "Tables" }).click();
+  await write("select name from old_city");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(results.getByRole("cell", { name: "new", exact: true })).toBeVisible();
+});
+
+test("dark mode, and everything is still there after a restart", async () => {
+  await nav("Settings");
+  await page.getByRole("tab", { name: "General" }).click();
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await shot("66-dark-about");
+  await app.close();
+  await open();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.getByRole("complementary").getByRole("button", { name: "Revenue by month", exact: true }).click();
+  await expect(page.locator("article")).toHaveCount(3);
+  await page.locator("article").first().scrollIntoViewIfNeeded();
+  await shot("15-dark-answer");
+  await nav("SQL Editor");
+  await page.getByRole("tab", { name: "Monthly revenue" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByLabel("Results").getByRole("row").nth(3)).toBeVisible();
+  await shot("16-dark-editor");
+  if (process.env.PG_TEST_URL) {
+    await page.getByRole("tab").filter({ hasText: "Query" }).last().click();
+    await expect(page.getByRole("button", { name: "Runs in" })).toContainText("dm_walk_second / archive"); // the tab kept its place
+    await expect(page.getByRole("button", { name: "old_city", exact: true })).toBeVisible(); // and the tree what was open
+    await shot("38-dark-databases");
+    await page.getByRole("tab", { name: "dm_walk" }).first().click();
+    await write("create table dm_dark (id int); drop table dm_dark; nonsense; select 1");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await shot("32-dark-confirm");
+    await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    await write("select 1 as a; select nope; select 2");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
+    await expect(page.getByRole("tablist", { name: "Statements" })).toBeVisible();
+    await shot("33-dark-run-all");
+  }
+  await page.getByRole("complementary").getByRole("button", { name: /^Terminal/ }).click();
+  await expect(page.locator(".xterm-rows")).toContainText(/\S/);
+  await page.keyboard.type("ls -la /");
+  await page.keyboard.press("Enter");
+  await shot("17-dark-terminal");
+  await page.getByRole("button", { name: "End this terminal" }).click();
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await shot("18-dark-add-source");
+  await nav("Settings");
+  await shot("19-dark-settings");
+  // The local server is in use: removing it says by what.
+  await page.getByRole("listitem").filter({ hasText: "Local or custom server" }).getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Sample shop");
+  await shot("59-dark-remove-local");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  // The walk has no cloud provider, so the engine's question is played here. The engine's part has its own tests.
+  await page.route("**/ask", (route) => route.fulfill({ contentType: "application/x-ndjson", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ type: "result", result: {
+    question: "", status: "model_needed", attempts: [], localOnly: [{ id: "x", name: "Sample shop", model: "the local model llama", gone: true }], localModel: null, cloud: { provider: "anthropic", name: "Anthropic", model: "anthropic/claude-opus-5-6" } } }) + "\n" }));
+  await nav("New question");
+  await page.getByLabel("Your question").fill("Revenue by month again");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Send to Anthropic in this chat" })).toBeVisible();
+  await shot("60-dark-local-gone");
+  await page.getByRole("button", { name: "Open AI settings" }).click();
+  await expect(page.getByRole("heading", { name: "Providers" })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("a damaged app database: say it, try again, use the good copy", async () => {
+  const { dataDir } = await page.evaluate(() => (window as unknown as { desktop: { about: () => Promise<{ dataDir: string }> } }).desktop.about());
+  await app.close();
+  for (const end of ["-wal", "-shm"]) rmSync(path.join(dataDir, `app.db${end}`), { force: true });
+  const file = path.join(dataDir, "app.db");
+  const damaged = Buffer.concat([readFileSync(file).subarray(0, 5000), Buffer.alloc(30_000, "x")]);
+  writeFileSync(file, damaged);
+  problems.length = 0;
+  await open();
+  for (let i = 0; i < 2; i++) {
+    await expect(page.getByRole("alert")).toContainText("is damaged");
+    await expect(page.getByRole("alert")).toContainText("There is a good copy from");
+    if (!i) await shot("69-damaged");
+    await page.getByRole("button", { name: "Try again" }).click(); // it is still damaged, and it is still said
+  }
+  expect(readFileSync(file).equals(damaged)).toBe(true);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Use the good copy" }).click();
+  await expect(page.getByRole("heading", { name: /Welcome|What would you like/ })).toBeVisible();
+  const aside = readdirSync(dataDir).find((n) => n.startsWith("app-damaged-"))!;
+  expect(readFileSync(path.join(dataDir, aside)).equals(damaged)).toBe(true);
+  expect(problems).toEqual([]);
+});

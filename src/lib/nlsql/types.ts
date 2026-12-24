@@ -1,0 +1,72 @@
+export type Cell = string | number | boolean | null;
+
+/** One tool call of an investigation. */
+export interface Step {
+  tool: "find_values" | "run_sql" | "forecast";
+  input: Record<string, unknown>;
+  summary?: string;
+  sql?: string;
+  row_count?: number;
+  error?: string;
+}
+
+export interface Forecast {
+  measure: string;
+  column: string; // result column it extends
+  method: string;
+  forecast: { period: string; value: number; lo: number; hi: number }[];
+  range: string; // "80% prediction interval"
+  backtest_mape_pct: number | null;
+  notes: string[];
+}
+
+/** For sources set to a local model: where the person lets this chat send them. */
+export interface SendTo { provider: string; sources: string[]; model: string }
+
+/** Two columns that hold the same thing, in two data sources. */
+export interface Match { left: MatchEnd; right: MatchEnd }
+export interface MatchEnd { source: string; name: string; column: string }
+interface MatchedEnd { source: string; name: string; columns: string[]; /** Different values in it. */ total: number }
+
+export interface Rows {
+  sql: string;
+  columns: string[];
+  rows: Cell[][];
+  rowCount: number;
+  truncated: boolean;
+  elapsedMs: number;
+}
+
+/** An answer: what the engine's /ask sends as {"type": "result"}. */
+export interface Result extends Partial<Rows> {
+  question: string;
+  status: "ok" | "clarification_needed" | "match_needed" | "model_needed" | "failed";
+  explanation?: string;
+  assumptions?: string[];
+  chart?: string | null; // the model's hint; the app checks it against the shape of the rows
+  answer?: string;
+  clarification?: string;
+  error?: string;
+  attempts: { attempt: number; error?: string }[];
+  steps?: Step[];
+  followUps?: string[];
+  escalated?: { reason: string };
+  forecasts?: Forecast[];
+  // Of a question about several data sources:
+  localOnly?: { id: string; name: string; /** in words */ model: string; gone: boolean }[]; // model_needed: sources set to a local model, or to one that is not connected. Nothing was sent yet
+  localModel?: string | null; // model_needed: null when it is not connected
+  cloud?: { provider: string; name: string; model: string } | null; // model_needed: where the question would go
+  matches?: Match[]; // match_needed: the person confirms these first
+  columnsOf?: Record<string, string[]>; // match_needed: what they can choose from, by source
+  sources?: { id: string; name: string; table: string; sql: string; rowCount: number; elapsedMs: number; cut: boolean }[];
+  matched?: { left: MatchedEnd; right: MatchedEnd; found: number }[];
+  warnings?: string[];
+  currency?: string | null; // null: they differ
+  plan?: string; // for follow-ups
+}
+
+export type Message =
+  | { id: string; role: "user"; text: string; /** More data sources that the chat is about. */ others?: string[]; sendTo?: SendTo }
+  | { id: string; role: "assistant"; result: Result }
+  | { id: string; role: "assistant"; error: string; hint?: string | null; code?: string }
+  | { id: string; role: "assistant"; pending: true; agent: boolean; steps: Step[] };

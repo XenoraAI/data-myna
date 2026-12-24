@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DataMyna guide: databases, Excel files and the SQL Editor</title>
+<meta name="description" content="How to install DataMyna, add an AI model, connect databases, add Excel files, ask questions, use the SQL Editor, and what happens with your data.">
+<link rel="canonical" href="https://xenoraai.github.io/data-myna/guide.html">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#171c1e" media="(prefers-color-scheme:dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DataMyna">
+<meta property="og:url" content="https://xenoraai.github.io/data-myna/guide.html">
+<meta property="og:title" content="DataMyna guide: databases, Excel files and the SQL Editor">
+<meta property="og:description" content="How to install DataMyna, add an AI model, connect databases, add Excel files, ask questions, use the SQL Editor, and what happens with your data.">
+<meta property="og:image" content="https://xenoraai.github.io/data-myna/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Talk to your data: DataMyna shows revenue from a database next to targets from an Excel file">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top wrap">
+  <a class="brand" href="index.html"><img src="favicon.png" width="30" height="30" alt="">DataMyna</a>
+  <a class="wide" href="index.html#screens">Screens</a>
+  <a class="wide" href="index.html#why">Why</a>
+  <a class="wide" href="index.html#features">Features</a>
+  <a href="index.html#download">Download</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a class="wide" href="https://github.com/XenoraAI/data-myna">GitHub</a>
+</header>
+
+<main class="wrap doc" id="main">
+  <nav class="toc" aria-label="On this page">
+    <p>Start</p>
+    <a href="#install">Install and start</a>
+    <a href="#ai">Add an AI model</a>
+    <p>Your data</p>
+    <a href="#databases">Connect a database</a>
+    <a href="#files">Add files</a>
+    <a href="#context">Business context</a>
+    <p>Ask</p>
+    <a href="#ask">Ask a question</a>
+    <a href="#investigate">Investigate</a>
+    <a href="#predict">Predictions</a>
+    <a href="#several">Several sources</a>
+    <p>SQL</p>
+    <a href="#editor">SQL Editor</a>
+    <a href="#changes">Change data</a>
+    <a href="#terminal">Terminal</a>
+    <p>Good to know</p>
+    <a href="#privacy">Privacy and safety</a>
+    <a href="#settings">Settings</a>
+    <a href="#keys">Shortcuts</a>
+    <a href="#trouble">Troubleshooting</a>
+    <a href="#limits">Limits</a>
+    <a href="#developers">For developers</a>
+  </nav>
+  <div class="prose">
+    <h1>Guide</h1>
+    <p>From the first start to your own data. The words in <b>bold</b> are the ones you see in the app.</p>
+
+    <h2 id="install">Install and start</h2>
+    <p data-before>There is no released installer yet, so you run DataMyna from its source code. You need:</p>
+    <p data-after hidden>Installers are under <a href="index.html#download">Download</a>, with
+    <a href="index.html#first-start">help for the first start</a>. To run the source code instead, you need:</p>
+    <ul>
+      <li><a href="https://nodejs.org">Node.js</a> 22.12 or newer</li>
+      <li><a href="https://www.python.org/downloads/">Python</a> 3.11 to 3.14</li>
+      <li>on Linux also a C++ compiler. On Debian and Ubuntu: <code>sudo apt install build-essential python3-venv</code></li>
+    </ul>
+<pre><code>git clone https://github.com/XenoraAI/data-myna.git
+cd data-myna
+npm run setup
+npm run dev</code></pre>
+    <p><code>npm run setup</code> takes a few minutes and is needed only once. The first start also downloads Electron, the
+    program that shows the window.</p>
+    <p>The welcome page then asks for two things: an AI model and your data. To look around first, add an AI model and
+    choose <b>Try it with sample data</b>. It loads a small invented shop with customers, products and orders.</p>
+
+    <h2 id="ai">Add an AI model</h2>
+    <p>Questions need an AI model. The SQL Editor works without one.</p>
+    <h3>With an API key</h3>
+    <ol>
+      <li>Open <b>Settings</b>, then <b>AI models</b>.</li>
+      <li>Next to Anthropic, OpenAI, Google Gemini, DeepSeek or Mistral choose <b>Add key</b>.</li>
+      <li>Paste your key and choose <b>Check and save</b>. The form has a link to the page where you get a key.</li>
+    </ol>
+    <p>You pay the provider directly for what you use.</p>
+    <h3>With a local model</h3>
+    <ol>
+      <li>Start your local server, such as Ollama or LM Studio, with a model loaded. Any server with the OpenAI chat API works.</li>
+      <li>In <b>Settings</b>, <b>AI models</b>, find <b>Local or custom server</b> and choose <b>Connect</b>.</li>
+      <li>Check the <b>Server address</b>. For Ollama on the same computer it is <code>http://localhost:11434/v1</code>.</li>
+      <li>Choose <b>Check and save</b>. The models come from the server.</li>
+    </ol>
+    <p>A server on another computer works too. DataMyna asks you first, and sends nothing before. An address in your
+    private network counts as local if you agree. An address on the internet must start with <code>https://</code> and does not count as local.</p>
+    <h3>Which model answers</h3>
+    <ul>
+      <li><b>Default model</b> in Settings is used wherever you chose no other.</li>
+      <li>Under the question box, the menu on the right switches the model.</li>
+      <li>A data source can have a model of its own: open it, then <b>Answers</b>, then <b>AI model</b>.</li>
+    </ul>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/settings-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/settings.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The AI models page in Settings with the list of providers and a local server that is ready"></picture></div></div>
+      <figcaption>Add a key, connect a local server, and choose the default model.</figcaption>
+    </figure>
+    <h2 id="databases">Connect a database</h2>
+    <ol>
+      <li>Open <b>Data sources</b> and choose <b>Add data source</b>.</li>
+      <li>Choose PostgreSQL, MySQL, MariaDB, SQL Server or MongoDB.</li>
+      <li>Fill in host, port, user name and password, or paste a <b>Connection string</b>. You can leave the database name blank.</li>
+      <li>Choose <b>Connect</b>. If something is wrong, the app shows which step failed and what to check.</li>
+      <li>If you gave no database name, choose one from the list.</li>
+      <li>Choose the tables that questions are answered from. The SQL Editor can still read every table.</li>
+      <li>Give it a name and choose <b>Add data source</b>.</li>
+    </ol>
+    <p><b>Let AI describe the tables</b> gives better answers from the start. It sends the names of tables and columns
+    and a few sample values to your AI provider. You can turn it off, and do it later.</p>
+    <p class="note">If nobody should change data here, use a login that can only read, or turn on <a href="#read-only">Read-only</a>
+    later. The AI only reads in any case.</p>
+    <p>For encrypted connections and certificates, for example with AWS RDS, open <b>Security options</b>. For MongoDB
+    Atlas, tick <b>The host is an SRV name</b> or paste the connection string. For Azure SQL and named instances, see
+    <a href="chat-with-sql-server-database.html">Chat with your SQL Server database</a>.</p>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/add-source-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/add-source.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The page Add a data source with files, PostgreSQL, MySQL, MariaDB, SQL Server and MongoDB"></picture></div></div>
+      <figcaption>Five kinds of databases, and files.</figcaption>
+    </figure>
+    <h2 id="files">Add files</h2>
+    <p>Choose <b>Files</b> and drop CSV, Excel (<code>.xlsx</code>) or JSON files on the page. Each file becomes a table,
+    and each sheet of an Excel file too. You can change the table names, and leave out what you do not need.</p>
+    <p>The files are copied into a private database on your computer. The originals stay as they are. The copy is a SQL
+    database of its own: choose <b>Open in SQL Editor</b> to see its tables, run queries on them and <a href="#change-files">change them</a>.</p>
+    <p>If a file changes, open the data source and choose <b>Load the files again</b> in the menu with three dots. If the file has
+    moved, choose <b>Add or replace files</b>: a file with the same table name replaces that table.</p>
+    <p>With examples and tips: <a href="ask-questions-about-excel-file.html">Ask questions about an Excel file</a>.</p>
+
+    <h2 id="context">Business context</h2>
+    <p>This is what the AI knows about your data. Open a data source, then <b>Business context</b>. You can write:</p>
+    <ul>
+      <li>what a table or column means, and other words people use for it</li>
+      <li>what stored codes mean, such as <code>R</code> for returned</li>
+      <li>how a measure is calculated, and rules for every question</li>
+      <li>that a column holds personal data. See <a href="#personal">Personal data</a>.</li>
+    </ul>
+    <p><b>Describe with AI</b> fills in missing descriptions. Your own text stays.</p>
+    <h3 id="personal">Personal data</h3>
+    <p>Mark a column in the Business context. DataMyna marks columns with names such as <code>email</code>, <code>phone</code>
+    or <code>salary</code> by itself when you add a data source. Check the list: it goes by the name only.</p>
+    <ul>
+      <li><code>pii: exclude</code>: the column does not exist for the AI. No query of the AI can use it, and <code>select *</code> leaves it out.</li>
+      <li><code>pii: mask</code>: the AI may count, filter, group and match by the column. Its values, and everything calculated from them, are replaced by <code>***</code> before the AI, your chat or the history gets them.</li>
+      <li><code>pii: none</code>: not personal, also in a view that DataMyna cannot check.</li>
+    </ul>
+    <p>You see <code>***</code> in answers too. To see the values, open the query in the SQL Editor: what you run there
+    yourself shows everything. Views count like the columns they read. A function that was written in your database
+    counts as personal, because DataMyna cannot see what it reads.</p>
+    <p class="note">Limits: a value that you type into a question goes to the AI. With a masked column the AI can still
+    learn something from a filter or a count, such as how many addresses end in <code>.org</code>. Use
+    <code>exclude</code> if that is too much. Chats from before you marked a column keep what they show.</p>
+    <p>For simple rules in your own words, use <b>Answers</b>, then <b>Instructions</b>. For example: revenue excludes
+    cancelled orders; the year starts in April.</p>
+    <p>When an answer is right, choose <b>Mark as correct</b> below it. Similar questions then follow its query.</p>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/business-context-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/business-context.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The Business context tab of the sample shop with descriptions of its tables and columns"></picture></div></div>
+      <figcaption>A measure, two rules and the description of a table.</figcaption>
+    </figure>
+    <h2 id="ask">Ask a question</h2>
+    <ol>
+      <li>Choose <b>New question</b>, and the data source under the question box.</li>
+      <li>Type your question and press <kbd>Enter</kbd>. <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line.</li>
+    </ol>
+    <p>Good questions name the thing, the time and the grouping:</p>
+    <ul>
+      <li>Revenue by month this year</li>
+      <li>Top 10 customers by revenue last quarter</li>
+      <li>Orders by status this month</li>
+    </ul>
+    <p>With the answer you get:</p>
+    <ul>
+      <li>a chart you can switch, and the rows as a <b>Table</b>. Save them as PNG or CSV. Click a bar or point to break it down.</li>
+      <li><b>Assumed</b>: what the AI took for granted, such as leaving out cancelled orders</li>
+      <li><b>Show the query</b>: the SQL. From there you can open it in the SQL Editor, and go back to the chat.</li>
+      <li>ideas for the next question</li>
+    </ul>
+    <p>If the question is not clear, the app asks you back. The square button stops a question, also in the database.</p>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/excel-question-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/excel-question.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The question Which categories sell best, answered with a bar chart"></picture></div></div>
+      <figcaption>A question in Quick.</figcaption>
+    </figure>
+    <h2 id="investigate">Investigate</h2>
+    <p>Switch from <b>Quick</b> to <b>Investigate</b> for questions such as "Why did revenue fall in January?" or
+    "Compare the app with the website". The AI runs several queries, one after the other, and then answers. You can
+    open each step. It takes longer and uses more of your AI budget than Quick. It does not work with MongoDB yet.</p>
+
+    <h2 id="predict">Predictions</h2>
+    <p>In <b>Investigate</b>, ask for example: "Predict revenue for the next 3 months". The numbers come from a
+    statistical method that runs on your computer, not from the AI.</p>
+    <ul>
+      <li>It predicts monthly numbers, 1 to 12 months ahead.</li>
+      <li>It needs at least 6 complete months of history, and numbers that are not below zero.</li>
+      <li>The shaded area is the likely range: 80 of 100 results should fall into it. A wide area means: do not trust the exact number.</li>
+    </ul>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/investigate-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/investigate.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="A chart of revenue with a forecast for three months and its range"></picture></div></div>
+      <figcaption>A prediction with its range.</figcaption>
+    </figure>
+    <h2 id="several">Several sources in one question</h2>
+    <ol>
+      <li>Open the data source menu under the question box.</li>
+      <li>Under <b>Together with</b>, choose one or two more sources.</li>
+      <li>Ask your question, for example: "How does revenue compare with the target of each category?"</li>
+      <li>The first time, the app asks: <b>Do these columns hold the same thing?</b> Check the two columns and confirm.</li>
+    </ol>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/confirm-match-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/confirm-match.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The app asks whether products.category and category_targets.category hold the same thing"></picture></div></div>
+      <figcaption>The question that the app asks once.</figcaption>
+    </figure>
+    <p>The app remembers the match. You can remove it in the Business context of either source. Below the answer,
+    <b>How this was answered</b> shows the query of each source and how many values matched.</p>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/excel-and-database-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/excel-and-database.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="Target and revenue of four categories in one table"></picture></div></div>
+      <figcaption>Revenue from the shop database, targets from an Excel file.</figcaption>
+    </figure>
+    <h2 id="editor">SQL Editor</h2>
+    <ul>
+      <li><b>Tables</b> on the left shows every database and schema that your login can open. Double-click a table to see its rows. Right-click it for more, such as its structure.</li>
+      <li>Each query tab runs in the database you choose for it.</li>
+      <li>Run the statement at the cursor or the selection with <kbd>Ctrl</kbd> <kbd>Enter</kbd>, on a Mac <kbd>⌘</kbd> <kbd>Enter</kbd>. The double arrow runs the whole tab, with a result for each statement.</li>
+      <li>Sort, filter and copy rows, show them as a chart, or <b>Export</b> them as CSV, JSON or Excel.</li>
+      <li><b>Save</b> keeps a query. <b>History</b> lists what you ran.</li>
+      <li><b>Explain</b> lets AI explain the query, or shows the database's query plan.</li>
+      <li>The menu with three dots formats a query, finds and replaces, and opens and saves <code>.sql</code> files.</li>
+    </ul>
+    <p>In the line <b>Ask AI to change this query</b> you can have AI write or change a query. It only fills the editor. You press <b>Run</b>.</p>
+    <p>For MongoDB, a query is a collection and an aggregation pipeline, written as JSON.</p>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/sql-editor-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/sql-editor.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The SQL Editor with tables, a query and its rows"></picture></div></div>
+      <figcaption>The tree of tables, a query and its rows.</figcaption>
+    </figure>
+    <h2 id="changes">Change data</h2>
+    <p>In PostgreSQL, MySQL, MariaDB, SQL Server and the tables of loaded files you can add, edit and delete data, as far as your database login may.
+    There is nothing to turn on.</p>
+    <ol>
+      <li>Double-click a table and choose <b>Edit rows</b>, or write an INSERT, UPDATE or DELETE and press <b>Run</b>.</li>
+      <li>Read the exact statements that DataMyna shows. Nothing has run yet.</li>
+      <li>Confirm them. For dangerous ones, such as deleting a table or every row of it, you type its name first.</li>
+    </ol>
+    <p>Afterwards you see how many rows changed. The app cannot bring back data that you changed, so make a backup first.
+    CREATE, ALTER, DROP and TRUNCATE work the same way.
+    SHOW, DESCRIBE and EXPLAIN of a reading query run at once, and so do SQL Server procedures that only show something, such as sp_help.</p>
+    <h3 id="change-files">Tables of loaded files</h3>
+    <p>They work like any other database, and need no primary key to edit a row. You can also make tables and views, for example
+    <code>create table big_orders as select * from orders where amount &gt; 1000</code>. To use them in questions, tick them
+    under <b>Tables for questions</b> in the data source.</p>
+    <ul>
+      <li><b>Your file stays as it is.</b> Changes are saved in DataMyna. To have them in a file, show the table and choose <b>Export</b>.</li>
+      <li><b>Loading a file again</b> replaces its table. If you changed that table, the app names it and asks first: keep your changes, or load and lose them. Tables and views that you made stay.</li>
+      <li><b>Undo the last load</b> brings back the tables from before, once. It is on the <b>Files</b> tab of the data source.</li>
+      <li>New names of tables and columns are carried over to the Business context. If something there no longer works, the data source says <b>Needs attention</b> and what it is.</li>
+    </ul>
+    <h3 id="read-only">Protect a database</h3>
+    <p>Turn on <b>Read-only</b> for a database that must not change, such as a live one. Click the open lock above the list of tables,
+    or open the data source, then <b>Connection</b> (for files, <b>Files</b>). The editor then shows <b>Read-only</b> and refuses every change there.
+    The switch counts for one database. It cannot see what a procedure, trigger or synonym in another database does, so a
+    login that can only read is the surest protection.</p>
+    <p class="note">The AI can only read, whatever this switch says. DataMyna never changes the files you loaded, only its own
+    copy, and this version cannot change data in MongoDB.</p>
+    <figure>
+      <div class="cut"><div class="screen"><picture><source srcset="screenshots/confirm-changes-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/confirm-changes.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="A window that shows an UPDATE statement and asks to run the change"></picture></div></div>
+      <figcaption>You confirm the exact statement.</figcaption>
+    </figure>
+    <h2 id="terminal">Terminal</h2>
+    <p><kbd>Ctrl</kbd> <kbd>`</kbd> opens your own shell in a panel at the bottom of the window. The terminal button at
+    a result copies its query and opens the panel, so that you can paste it. The app never types into the terminal by itself.</p>
+
+    <h2 id="privacy">Privacy and safety</h2>
+    <h3>What stays on your computer</h3>
+    <p>Chats, connections, saved queries and loaded files are in one folder. <b>Settings</b>, <b>General</b> shows it.
+    API keys and database passwords are encrypted, and the key for that is protected by your system: the macOS Keychain, Windows
+    data protection, or the Linux keyring. There is no telemetry.</p>
+    <p>While it is open, DataMyna copies its own database into the folder <code>backups</code> there, at most every half
+    hour, and keeps the copies of three days. So what you delete, such as a chat, stays in a copy until the copies of that day are gone. The history keeps the last 2,000 queries of each data source.</p>
+    <h3>What the AI provider gets</h3>
+    <div class="table">
+    <table>
+      <thead><tr><th scope="col">When you</th><th scope="col">It gets</th></tr></thead>
+      <tbody>
+        <tr><td>open <b>New question</b></td><td>nothing. The first questions are made on your computer from the names of your tables.</td></tr>
+        <tr><td>choose <b>Suggest questions with AI</b></td><td>the names and descriptions of the tables of the chosen data source, with the values listed in its Business context</td></tr>
+        <tr><td>ask a question</td><td>the question and the earlier ones of the chat, the names and descriptions of your tables and columns, some sample values, and the first rows of the result: up to 50 in Quick, up to 30 for each step in Investigate</td></tr>
+        <tr><td>ask about several sources</td><td>the same for all of them, but only the first rows of the final result. The rows of each source are matched on your computer and then dropped.</td></tr>
+        <tr><td>let AI describe tables</td><td>names of tables and columns, and a few sample values</td></tr>
+        <tr><td>use AI in the SQL Editor</td><td>your request, the query, any error message without the values in it, and the names and descriptions of your tables with some sample values. For an explanation, only the query.</td></tr>
+        <tr><td>use a local model</td><td>nothing leaves your computer, if the server runs on it</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>Columns that you marked as <a href="#personal">personal data</a> are left out or masked in all of these. When a query of the AI fails, it
+    gets the error message to correct the query. Quoted values and numbers from your data are taken out first.</p>
+    <p>If a data source is set to a local model, nothing about it goes to a cloud provider before you agree. The same
+    holds when you remove a provider: its data sources do not move to another one unasked.</p>
+    <p>Requests go only to the providers' own addresses, or to the one you entered. Variables of your shell, such as
+    <code>OPENAI_BASE_URL</code> or <code>ANTHROPIC_API_KEY</code>, have no effect. The proxy and certificates of your
+    system do: <code>HTTPS_PROXY</code>, <code>NO_PROXY</code> and <code>SSL_CERT_FILE</code>. A server on your computer or private network is
+    reached without the proxy. Each request also names your kind of system and the version of the provider's library.</p>
+    <h3>What the AI can do</h3>
+    <p>It can only read. Every query it writes is checked first, uses only the tables you chose, and runs in a read-only
+    transaction where the database has one.</p>
+    <p class="note">Notes on Claude: requests turn on Anthropic's fallback, so a question that its safety system
+    declines is tried again on another Claude model. Claude Opus 5.6 needs the 30-day data retention setting at
+    Anthropic. If your organization has zero data retention, choose another model.</p>
+
+    <h2 id="settings">Settings</h2>
+    <ul>
+      <li><b>AI models</b>: providers, the <b>Default model</b>, and <b>Rows read from each source</b> for questions about several sources.</li>
+      <li><b>General</b>: light or dark, the data folder, and the version.</li>
+      <li>For one data source, under <b>Answers</b>: currency, instructions, rows per answer (100 to 5,000), and its AI model.</li>
+    </ul>
+
+    <h2 id="keys">Shortcuts</h2>
+    <p>On a Mac, use <kbd>⌘</kbd> instead of <kbd>Ctrl</kbd>, except for the terminal.</p>
+    <div class="table">
+    <table>
+      <tbody>
+        <tr><td>New question</td><td><kbd>Ctrl</kbd> <kbd>N</kbd></td></tr>
+        <tr><td>New query tab</td><td><kbd>Ctrl</kbd> <kbd>T</kbd></td></tr>
+        <tr><td>Add data source</td><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>A</kbd></td></tr>
+        <tr><td>Ask, SQL Editor, Data sources</td><td><kbd>Ctrl</kbd> <kbd>1</kbd>, <kbd>2</kbd>, <kbd>3</kbd></td></tr>
+        <tr><td>Run the statement</td><td><kbd>Ctrl</kbd> <kbd>Enter</kbd></td></tr>
+        <tr><td>Run the whole tab</td><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Enter</kbd></td></tr>
+        <tr><td>Find and replace</td><td><kbd>Ctrl</kbd> <kbd>F</kbd></td></tr>
+        <tr><td>Show or hide the sidebar</td><td><kbd>Ctrl</kbd> <kbd>B</kbd></td></tr>
+        <tr><td>Terminal</td><td><kbd>Ctrl</kbd> <kbd>`</kbd></td></tr>
+        <tr><td>Settings</td><td><kbd>Ctrl</kbd> <kbd>,</kbd></td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h2 id="trouble">Troubleshooting</h2>
+    <h3>The database cannot be reached</h3>
+    <p>Check host and port, and that the database is running. If it runs in Docker, check the container. Some networks
+    need a VPN, or a firewall must let your computer in.</p>
+    <h3>The local model does not answer</h3>
+    <p>Check that the server runs and that the address ends in <code>/v1</code>. Then choose <b>Change</b> and
+    <b>Check and save</b> in Settings, which reads the list of models again.</p>
+    <h3>An answer is wrong</h3>
+    <p>Look at <b>Assumed</b> and <b>Show the query</b>. Then name the table or measure in your question, or correct the
+    <a href="#context">Business context</a> so that the next answer is right too.</p>
+    <h3>"DataMyna can't open its saved keys"</h3>
+    <p>Your system's keychain refused access, for example because you chose Deny. Chats, files and the SQL Editor on files work. AI answers and
+    saved database passwords are off, and new ones can't be saved. Choose <b>Try again</b>: the app opens again and the system asks once more.
+    If the bar says that the file is damaged, <b>Start with new keys</b> keeps your data, but you enter API keys and passwords again.</p>
+    <h3>A key or password says "Enter again"</h3>
+    <p>It was saved with a key that is not there any more, for example before <b>Start with new keys</b>. Enter it again.</p>
+    <h3>macOS asks for the password of your keychain</h3>
+    <p>The question names "DataMyna Safe Storage". That is where macOS keeps the key to your saved API keys and passwords. Type the password you use to log in
+    to your Mac and choose <b>Always Allow</b>. Only macOS sees that password. Because the app is not signed with a paid certificate, macOS asks again after an update.</p>
+    <h3>"The file with your chats, data sources and settings is damaged"</h3>
+    <p>This can happen after a crash of the computer or on a faulty disk. Choose <b>Use the good copy</b>. What you added
+    after that copy is missing, the rest is back. The damaged file stays in the data folder under the name <code>app-damaged-…</code>.
+    Your databases and files are not touched.</p>
+    <h3>Something else</h3>
+    <p>The file <code>engine.log</code> in the data folder often shows the cause. It is written anew at each start.
+    Before you share it, take out private data. Then <a href="https://github.com/XenoraAI/data-myna/issues/new/choose">report the problem</a>.</p>
+
+    <h2 id="limits">Limits</h2>
+    <ul>
+      <li>AI can be wrong. Check the query before you rely on a number.</li>
+      <li>An answer shows at most 5,000 rows, and says so when it was cut. An export from the SQL Editor has all rows; Excel can hold about one million.</li>
+      <li>A query that reads may run for one minute, a change for ten.</li>
+      <li>Several sources: two or three, in Quick only. Up to 500,000 rows are read from each.</li>
+      <li>A data source can use up to 500 tables for questions.</li>
+      <li>MongoDB can be read, not changed. Investigate and predictions do not work with MongoDB yet.</li>
+    </ul>
+
+    <h2 id="developers">For developers</h2>
+    <p>An Electron window (<code>electron/</code>, <code>src/</code>) starts a Python engine (<code>engine/</code>) and
+    talks to it over <code>127.0.0.1</code>, with a token that changes at every start. App data is in SQLite. Files are
+    loaded into DuckDB.</p>
+<pre><code>npm test            # types, lint, unit tests and the engine's tests
+npm run test:app    # the real app, driven by Playwright
+npm run pack        # an installer for the system you are on, in release/</code></pre>
+    <p><a href="https://github.com/XenoraAI/data-myna/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> explains the folders, the rules and how to send a change.</p>
+  </div>
+</main>
+
+<footer class="foot wrap">
+  <nav aria-label="More">
+    <a href="guide.html">Guide</a>
+    <a href="ask-questions-about-excel-file.html">Excel files</a>
+    <a href="chat-with-sql-server-database.html">SQL Server</a>
+    <a href="https://github.com/XenoraAI/data-myna">Source code</a>
+    <a href="https://github.com/XenoraAI/data-myna/issues/new/choose">Report a problem</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/SECURITY.md">Security</a>
+    <a href="https://github.com/XenoraAI/data-myna/blob/main/LICENSE">License: Apache 2.0</a>
+  </nav>
+  <p>DataMyna is a community project. It is not affiliated with or endorsed by the makers of the databases and AI
+  services it connects to. Their names and logos are trademarks of their owners.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

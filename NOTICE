@@ -1,0 +1,13 @@
+DataMyna NL-SQL Tool
+Copyright the DataMyna contributors.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The installers also contain software by others, under their own licenses. THIRD_PARTY_NOTICES.txt, which is made with
+every build and installed beside the app, lists each package with its license. One of them, psycopg (the PostgreSQL
+driver), is under the GNU LGPL 3.0: it is installed as separate files in the "engine" folder, which you may replace with
+your own version. Electron and Chromium add their notices in LICENSES.chromium.html.
+
+DataMyna is a community, open-source project. It is NOT affiliated with, sponsored by, or endorsed by the makers of the
+databases and AI services it connects to. Their names and logos (src/assets/brands) are trademarks of their owners. They
+are used only to identify those products, and are not covered by the Apache License.
