@@ -98,10 +98,10 @@ export function Result({ r, name, source, runsIn, table, currency, dialect, onFi
 
   return (
     <>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1 text-xs text-muted">
         {grid && <Segmented label="Show as" value={mode} onChange={setMode} options={[{ value: "table", label: "Table" }, { value: "chart", label: "Chart" }]} />}
         <span className="shrink-0 tabular-nums">{r.kind === "Query plan" ? "Query plan. The query was not run." : <>{needle ? `${shown.length.toLocaleString()} of ` : ""}{outcome(r)}{timeText(r.elapsedMs)}</>}</span>
-        {grid && mode === "table" && <label className="flex h-6 w-40 min-w-0 items-center gap-1.5 rounded-md border px-2 focus-within:border-accent">
+        {grid && mode === "table" && <label className="flex h-6 w-40 min-w-24 items-center gap-1.5 rounded-md border px-2 focus-within:border-accent">
           <Search className="size-3 shrink-0" /><input type="search" aria-label="Filter these rows" placeholder="Filter rows" value={filter} onChange={(e) => { setFilter(e.target.value); range.current = null; }} className="min-w-0 flex-1 bg-transparent text-ink outline-none select-text focus-visible:outline-none" />
         </label>}
         <span className="flex-1" />
