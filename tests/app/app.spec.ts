@@ -1,5 +1,6 @@
 // One walk through the whole app with a stand-in AI server, taking pictures on the way (test-results/shots).
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,6 +51,8 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
   mkdirSync(shots, { recursive: true });
   ai = spawn(python, [path.join(root, "engine/tests/fake_ai.py"), "9999"]);
+  // Until it listens, macOS drops a connection to it without an answer.
+  await Promise.race([once(ai.stdout!, "data"), once(ai, "exit").then(() => { throw new Error("The stand-in AI server did not start. Is port 9999 in use?"); })]);
   await open();
 });
 test.afterAll(async () => {

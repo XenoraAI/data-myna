@@ -1,16 +1,17 @@
 name: Release
 
-# Nothing here starts by itself on a push to main. To release:
+# A push to main only builds the installers and tests them, so a problem shows before a release. To release:
 # 1. Set a new `version` in package.json and merge it to main. Wait until CI has passed on that commit.
 # 2. Start this workflow by hand on main with "release" ticked, or push the tag vX.Y.Z of that commit.
 # 3. `prepare` stops unless CI passed on exactly this commit.
-# 4. `package` builds the installers on each system and walks through the packaged app.
+# 4. `package` builds the installers on each system, keeps them with the run, and walks through the packaged app.
 # 5. `draft` puts them all in one DRAFT release. A maintainer reviews and publishes it; the tag is made then, if it is not there.
 #
 # A manual run without "release" builds the installers and publishes nothing.
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -68,10 +69,6 @@ jobs:
         with: { python-version: "3.13" }
       - run: npm run setup
       - run: npm run pack
-      - name: Walk through the packaged app # a Python module can be missing only there
-        run: ${{ matrix.screen }} npx playwright test
-        env:
-          DM_APP: ${{ github.workspace }}/${{ matrix.app }}
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.name }}
@@ -82,6 +79,13 @@ jobs:
             release/*.exe
             release/*.AppImage
             release/*.deb
+      - name: Walk through the packaged app # a Python module can be missing only there
+        run: ${{ matrix.screen }} npx playwright test
+        env:
+          DM_APP: ${{ github.workspace }}/${{ matrix.app }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: 'test-results-${{ matrix.name }}', path: test-results/, if-no-files-found: ignore, retention-days: 7 }
 
   draft:
     needs: [prepare, package]
@@ -94,7 +98,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { path: installers, merge-multiple: true }
-      - run: gh release create "$TAG" installers/* --draft --target "$GITHUB_SHA" --title "DataMyna ${TAG#v}" --notes-file .github/release-notes.md
+      - name: Make the draft, or add the files to the release that was already made for this tag
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then gh release upload "$TAG" installers/* --clobber
+          else gh release create "$TAG" installers/* --draft --target "$GITHUB_SHA" --title "DataMyna ${TAG#v}" --notes-file .github/release-notes.md; fi
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
