@@ -1,0 +1,10 @@
+.git
+node_modules
+engine/.venv
+engine/build
+engine/dist
+dist
+dist-electron
+release
+test-results
+.dev

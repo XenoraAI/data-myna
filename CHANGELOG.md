@@ -10,7 +10,8 @@ Versions follow [semver](https://semver.org).
 - Edit, remove and test verified questions. A test asks the AI again without showing it your query, and compares both results. The app says how many AI requests that takes before it starts.
 - After a thumb down, the same question is answered anew, not from memory.
 - Data from version 1.0.0 opens as it is, and version 1.0.0 can still open it afterwards.
-- Linux: the `.deb` now also installs the libraries `libgbm1` and `libasound2`. On a minimal Ubuntu without them, DataMyna 1.0.0 was installed but did not open.
+- Linux: DataMyna opens on Ubuntu 20.04. There, version 1.0.0 stopped with "A JavaScript error occurred in the main process".
+- Linux: the `.deb` also installs the libraries `libgbm1` and `libasound2`. On a minimal Ubuntu without them, version 1.0.0 was installed but did not open.
 
 ## 1.0.0, 2026-12-24
 

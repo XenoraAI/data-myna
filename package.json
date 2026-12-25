@@ -1,7 +1,7 @@
 {
   "name": "datamyna",
   "productName": "DataMyna",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Ask your databases and files questions in plain English, or write SQL. Runs on your computer, with your own AI keys.",
   "license": "Apache-2.0",
   "author": "DataMyna contributors",

@@ -83,7 +83,7 @@ npm run pack    # writes the installer to release/
 
 First close the app and stop `npm run dev`: the build writes to the same folders. The installed app and `npm run dev` share one data folder, and only one of them runs at a time.
 
-Build on the system you build for: macOS makes a `.dmg` and `.zip`, Windows an `.exe`, Linux an `.AppImage` and `.deb`. A build you made yourself opens without a warning. [RELEASING.md](RELEASING.md) says how a release is made.
+Build on the system you build for: macOS makes a `.dmg` and `.zip`, Windows an `.exe`, Linux an `.AppImage` and `.deb`. A Linux build only starts on systems that are as new as yours, or newer. The installers on the release page are built [on an old system in Docker](scripts/linux.Dockerfile). A build you made yourself opens without a warning. [RELEASING.md](RELEASING.md) says how a release is made.
 
 ## Your data
 

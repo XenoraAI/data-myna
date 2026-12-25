@@ -21,7 +21,6 @@ jobs:
           - { name: macos-arm64, os: macos-latest, app: release/mac-arm64/DataMyna.app/Contents/MacOS/DataMyna }
           - { name: macos-x64, os: macos-26-intel, app: release/mac/DataMyna.app/Contents/MacOS/DataMyna }
           - { name: windows-x64, os: windows-latest, app: release/win-unpacked/DataMyna.exe }
-          # The oldest Ubuntu that GitHub offers: a program built on a newer one does not start on older systems.
           - { name: linux-x64, os: ubuntu-22.04, app: release/linux-unpacked/datamyna, screen: xvfb-run -a }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -33,6 +32,10 @@ jobs:
         with: { python-version: "3.13" }
       - run: npm run setup
       - run: npm run pack
+        if: runner.os != 'Linux'
+      # On an old system in Docker: what is built on this one does not start on Ubuntu 20.04.
+      - run: docker build -f scripts/linux.Dockerfile --output release .
+        if: runner.os == 'Linux'
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.name }}
