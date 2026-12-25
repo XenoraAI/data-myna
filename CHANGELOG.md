@@ -9,6 +9,7 @@ Versions follow [semver](https://semver.org).
 - With a cloud AI provider, personal data can now be among the sample values and the first rows of a result that it gets. With a model on your own computer, nothing leaves it.
 - You can still keep a column from the AI: write `pii: mask` or `pii: exclude` in the Business context.
 - Old chats keep the `***` they were saved with. Ask again to see the values.
+- Counts no longer look like money: "Total tenants" is 2, not $2. Only a column that is clearly an amount gets the currency, in figures, tables and charts.
 
 ## 1.2.0, not released yet
 

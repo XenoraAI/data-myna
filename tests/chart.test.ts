@@ -17,8 +17,23 @@ assert.deepEqual(pickCharts(['year', 'month', 'revenue'], [[2025, 1, 5], [2025, 
 const rate = pickCharts(['region', 'channel', 'return_rate'], [['N', 'web', 4], ['N', 'app', 5], ['S', 'web', 6], ['S', 'app', 7]]);
 assert.ok(!rate.includes('stacked') && rate[0] === 'grouped');
 
-for (const c of ['revenue', 'total', 'discount_amount', 'orders_value', 'total_price']) assert.equal(columnKind(c, [12]), 'money', c);
-for (const c of ['total_orders', 'total_customers', 'order_count', 'units_sold']) assert.equal(columnKind(c, [12]), 'number', c);
+// A currency only for what is clearly an amount.
+const kindsAre = (kind: string, names: string, value = 12) => { for (const c of names.split(' ')) assert.equal(columnKind(c, [value]), kind, c); };
+kindsAre('money', 'revenue total_revenue revenue_2025 rev_2025 revenue_last_month revenue_online revenue_per_customer total_amount amount_usd amount_due discount_amount orders_value avg_order_value total_value'
+  + ' total_price unit_price price_per_unit share_price order_total subtotal grossSales net_sales total_sales sales_total total_tax sales_tax total_discount total_paid total_cost cost_of_goods_sold shipping_fee profit gross_margin aov avg_salary total_expenses');
+kindsAre('number', 'total total_tenants Total_Tenants totalTenants tenants_total tenant_total tenants_with_admin_email tenants_without_admin_email tenants_with_revenue total_orders total_customers total_emails total_logins total_active'
+  + ' order_count orders_total sum_of_users number_of_payments number_of_sales num_fees total_payments payments total_invoices units_sold sales_reps total_sales_reps sales_orders cost_centers sales_count price_changes'
+  + ' max_value value distinct_values total_channels number_of_payment_methods days_in_stock revenue_rank reviews percentile shares share_count exchange_rate hourly_rate');
+assert.equal(columnKind('Total tenants', [2]), 'number');
+kindsAre('money', 'total grand_total total_payments total_refunds', 12.5);
+kindsAre('number', 'total_tenants total_weight avg_age max_value', 12.5);
+kindsAre('percent', 'return_rate conversion_rate revenue_share share_of_total discount_pct percent_of_revenue percentage profitPercent');
+assert.equal(columnKind('status', [1]), 'badge');
+// The same in a chart, its labels and its heading.
+const counts = [['2026-01', 2], ['2026-02', 3]];
+assert.deepEqual(chartTitle('line', ['month', 'total_tenants'], counts, 1, 'USD'), { title: 'Total tenants by month', subtitle: 'Jan 26 to Feb 26' });
+assert.equal(latestChange(['month', 'total_tenants'], counts, 1, 'USD')?.value, '3');
+assert.equal(formatCell(2, columnKind('total_tenants', [2]), 'USD', true), '2');
 const split = ['o25', 'rev_2025', 'aov_effect', 'volume_effect', 'orders_effect'];
 assert.deepEqual(columnKinds(split, [[678, 2531702.55, 911232.97, 4144822.76, 12.5]]), ['number', 'money', 'money', 'money', 'number']);
 assert.deepEqual(columnKinds(['aov_effect', 'volume_effect'], [[10.5, 1110]]), ['money', 'number'], 'a count stays a count');
