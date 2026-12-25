@@ -48,6 +48,7 @@ export interface Result extends Partial<Rows> {
   clarification?: string;
   error?: string;
   attempts: { attempt: number; error?: string }[];
+  model?: string | null; // that answered it, "provider/model"
   steps?: Step[];
   followUps?: string[];
   escalated?: { reason: string };
@@ -65,8 +66,12 @@ export interface Result extends Partial<Rows> {
   plan?: string; // for follow-ups
 }
 
+export const REASONS = { number: "Wrong number", table: "Wrong table", misunderstood: "Did not understand", other: "Other" };
+/** What the person thinks of an answer. It is saved with the chat, and never sent to the AI. */
+export interface Vote { value: 1 | -1; reason?: keyof typeof REASONS; note?: string; /** Its query, or a corrected one, was saved as a verified question. */ saved?: boolean }
+
 export type Message =
   | { id: string; role: "user"; text: string; /** More data sources that the chat is about. */ others?: string[]; sendTo?: SendTo }
-  | { id: string; role: "assistant"; result: Result }
+  | { id: string; role: "assistant"; result: Result; vote?: Vote }
   | { id: string; role: "assistant"; error: string; hint?: string | null; code?: string }
   | { id: string; role: "assistant"; pending: true; agent: boolean; steps: Step[] };

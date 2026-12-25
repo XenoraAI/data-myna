@@ -157,7 +157,7 @@ class AgentService:
             messages += [{"role": "user", "content": t.get("question", "")}, {"role": "assistant", "content": reply}]
         messages.append({"role": "user", "content": question})
 
-        result: dict = {"question": question, "mode": "agent", "status": "failed", "steps": [], "attempts": []}
+        result: dict = {"question": question, "mode": "agent", "status": "failed", "steps": [], "attempts": [], "model": llm_config_id(ds.settings)}
         ran: dict[str, dict] = {}  # SQL text -> result, so final_answer reuses rows instead of re-querying
         notes: dict[str, list[str]] = {}  # SQL -> what to tell the person about covered values
         forecasts: list[dict] = []

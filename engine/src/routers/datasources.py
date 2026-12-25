@@ -68,11 +68,6 @@ class LoseBody(BaseModel):
     lose: list[str] = []
 
 
-class VerifiedBody(BaseModel):
-    question: str = Field(min_length=3, max_length=1000)
-    sql: str = Field(min_length=1, max_length=20_000)
-
-
 @router.post("/connections/test")
 async def test_connection(b: ConnBody):
     return await run(lambda: sources.test(sources.resolve(TENANT, b.connector, b.connection, b.datasourceId)))
@@ -145,11 +140,6 @@ async def refresh_source(ds_id: str, b: LoseBody = LoseBody()):
 @router.post("/datasources/{ds_id}/undo-load")
 async def undo_load(ds_id: str, b: LoseBody = LoseBody()):
     return await run(sources.undo_load, TENANT, ds_id, b.lose)
-
-
-@router.post("/datasources/{ds_id}/verified", status_code=204)
-async def add_verified(ds_id: str, b: VerifiedBody):
-    await run(sources.add_verified, TENANT, ds_id, b.question, b.sql)
 
 
 @router.delete("/datasources/{ds_id}", status_code=204)

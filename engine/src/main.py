@@ -31,7 +31,7 @@ from common import cancel, config
 from common.logger import get_logger
 from domain.errors import ConnectorError
 from repository import db
-from routers import ask, conversations, datasources, editor, settings
+from routers import ask, conversations, datasources, editor, quality, settings
 
 # The page keeps its saved tabs under this address, so it has the app's first name for good.
 ORIGINS = ["app://app"] + ([o] if (o := os.getenv("DM_DEV_ORIGIN")) else [])
@@ -45,7 +45,7 @@ async def lifespan(_app):
 
 logger = get_logger(__name__)
 app = FastAPI(title="DataMyna engine", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-for r in (ask, conversations, datasources, editor, settings):
+for r in (ask, conversations, datasources, editor, quality, settings):
     app.include_router(r.router)
 
 

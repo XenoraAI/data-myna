@@ -2,9 +2,10 @@ import { api, type AiSettings, type Chat, type Datasource, toError } from "./api
 import { createSavedStore, createStore } from "./store";
 
 export type View =
-  | { name: "ask"; chat: string | null }
+  | { name: "ask"; chat: string | null; /** The answer to show. */ at?: string }
   | { name: "editor" }
   | { name: "sources"; id?: string; add?: boolean }
+  | { name: "quality"; tab?: "attention" | "verified" }
   | { name: "settings"; tab?: "ai" | "general" };
 
 export const view = createStore<View>({ name: "ask", chat: null });
