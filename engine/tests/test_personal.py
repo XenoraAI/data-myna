@@ -212,7 +212,7 @@ def test_nothing_is_marked_or_held_back_by_itself(place, ai):
             out = place.ask("list people", mode=mode)
             told = json.dumps(out)
             assert "mail1@secret.no" in told and "SSN-00001" in told and HIDDEN not in told and '"masked"' not in told
-            assert "ssn" in ai.seen[0] and "HIDDEN VALUES" not in ai.seen[0] and "SSN-00001" in ai.seen[-1]
+            assert "ssn" in ai.seen[0] and "HIDDEN VALUES: never select" not in ai.seen[0] and "SSN-00001" in ai.seen[-1]
         if mongo:
             return
         queries_ = ["select max(email) as x from people", "select contact as x from v_codes where id = 1", *([] if place.kind == "files" else

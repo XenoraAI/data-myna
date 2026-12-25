@@ -11,6 +11,7 @@ from files import store
 from repository import db
 from semantic import catalog, old_marks
 from test_app_data import forget, home  # noqa: F401
+from test_personal import ai  # noqa: F401
 
 FLOW = """# my notes
 database: shop
@@ -114,3 +115,34 @@ def test_undoing_a_load_does_not_bring_them_back(tmp_path):
                 assert pii(r.json()["semanticYaml"]) == left and "ownMarks" not in json.dumps(r.json())
             finally:
                 api.delete(f"/datasources/{ds}")
+
+
+def test_a_list_of_emails_from_a_source_of_version_1_2(tmp_path, ai):  # noqa: F811
+    """With the old marks, a description that says PII, and a refusal earlier in the same chat."""
+    (tmp_path / "tenants.csv").write_text("id,name,admin_email\n1,North,ann@north.no\n2,South,\n")
+    with TestClient(main.app, headers={"Authorization": "Bearer test-token"}) as api:
+        t = api.post("/files/preview", json={"path": str(tmp_path / "tenants.csv")}).json()[0]
+        item = {k: t[k] for k in ("path", "file", "sheet", "delimiter", "encoding", "table") if k in t}
+        ds = api.post("/datasources/files", json={"name": "Old tenants", "items": [item], "enrich": False, "settings": {}}).json()["id"]
+        try:
+            cat = catalog.parse(api.get(f"/datasources/{ds}").json()["semanticYaml"])
+            cat["tables"]["tenants"]["columns"]["admin_email"] = {"description": "Address of the admin (PII)", "pii": "mask"}
+            assert api.patch(f"/datasources/{ds}", json={"semanticYaml": catalog.dump(cat)}).status_code == 200
+            counts = "select count(*) as total_tenants, count(admin_email) as tenants_with_admin_email from tenants"
+
+            def ask(sql, mode="quick"):
+                ai.sql, ai.seen = sql, []
+                body = {"question": "list tenant email", "mode": mode, "runId": "t", "history": [{"question": "emails?", "clarification": "I can't list them: personal data."}]}
+                r = api.post(f"/datasources/{ds}/ask", json=body)
+                return json.loads(r.text.splitlines()[-1])["result"]
+            assert ask("select admin_email from tenants")["rows"][0] == ["***"]  # as in version 1.2.0
+            db.execute("delete from preferences where key = ?", old_marks.DONE)
+            old_marks.remove()
+            for mode in ("quick", "agent"):
+                out = ask("select name, admin_email from tenants order by id", mode)
+                assert out["status"] == "ok" and out["rows"] == [["North", "ann@north.no"], ["South", None]] and not out.get("masked") and "***" not in json.dumps(out)
+                told = ai.seen[0]
+                assert "owns this data" in told and "Never refuse" in told and "never select" not in told and "Columns marked" not in told
+                assert ask(counts, mode)["rows"] == [[2, 1]]
+        finally:
+            api.delete(f"/datasources/{ds}")
