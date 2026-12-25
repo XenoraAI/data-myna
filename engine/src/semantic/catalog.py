@@ -21,20 +21,6 @@ import yaml
 from domain.models import Table
 from security.personal import EXCLUDE, level
 
-# Column names that usually hold personal data. mask = AI may count/filter but never show values.
-PII_RULES = [
-    (re.compile(r"ssn|aadhaar|aadhar|pan_?(no|number)?$|passport|tax_id|national_id|card_?(no|number)|iban|account_?(no|number)|salary|ctc|password|secret|token", re.I), "exclude"),
-    (re.compile(r"e-?mail|phone|mobile|msisdn|dob|birth|address|street|pincode|zip|postal|ip_?addr", re.I), "mask"),
-]
-
-
-def detect_pii(column: str) -> str | None:
-    for rx, action in PII_RULES:
-        if rx.search(column):
-            return action
-    return None
-
-
 class _Flow(dict):
     """Dumped on one line, so a table reads like a list of columns."""
 
@@ -54,7 +40,8 @@ _Dumper.add_representer(_Flow, lambda d, v: d.represent_mapping("tag:yaml.org,20
 
 HEADER = """# Semantic layer: what the AI reads to understand this data source.
 # Per table:  description, synonyms (words people use), columns
-# Per column: description, values (stored code: meaning), joins (table.column), pii (mask | exclude | none)
+# Per column: description, values (stored code: meaning), joins (table.column)
+#   and, only if you want to keep a column from the AI, pii (mask: no values | exclude: not at all)
 # metrics: named business formulas. rules: definitions that apply to every question.
 # verified_queries: known-correct question/SQL pairs the AI reuses.
 """
@@ -82,10 +69,7 @@ def draft(tables: list[Table], selected: list[str], default_schema: str, databas
             spec: dict = {"description": c.comment or ("Primary key" if c.isPrimaryKey else "")}
             if c.foreignKey and c.foreignKey["table"] in chosen_ids:
                 spec["joins"] = f"{_key_for_id(c.foreignKey['table'], default_schema)}.{c.foreignKey['column']}"
-            pii = detect_pii(c.name)
-            if pii:
-                spec["pii"] = pii
-            if values_for and not pii and c.dataType == "text" and not c.isPrimaryKey and not c.foreignKey:
+            if values_for and c.dataType == "text" and not c.isPrimaryKey and not c.foreignKey:
                 vals = values_for(t, c.name)
                 if vals and len(vals) >= 2:
                     spec["values"] = {v: "" for v in vals}
@@ -454,7 +438,7 @@ def render(cat: dict, live: list[Table], default_schema: str) -> str:
             if cs.get("joins"):
                 tags.append(f"JOIN {cs['joins']}")
             if level(cs):
-                tags.append("PII: never select raw values, only count/filter")
+                tags.append("HIDDEN VALUES: never select them, only count, filter or match")
             line = f"  {c} {col.nativeType if col else ''}" + (f" [{' '.join(tags)}]" if tags else "")
             if cs.get("description"):
                 line += f"  -- {cs['description']}"

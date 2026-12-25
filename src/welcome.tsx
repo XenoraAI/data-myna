@@ -49,7 +49,7 @@ export function Welcome() {
           </ol>
           <p className="mt-5 flex items-start gap-2 text-sm text-muted">
             <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
-            <span>Your chats, settings and keys are stored on this computer. When you ask a question, your AI provider gets it with the names and descriptions of your tables and columns, and the first rows of the result. Nothing goes to the AI until you ask it for something.</span>
+            <span>Your chats, settings and keys are stored on this computer. When you ask a question, your AI provider gets it with the names and descriptions of your tables and columns, some sample values, and the first rows of the result, personal data included. Nothing goes to the AI until you ask it for something, and with a model on this computer nothing leaves it.</span>
           </p>
           <button type="button" onClick={() => view.set({ name: "editor" })} className="mt-4 inline-flex items-center gap-1 text-sm text-accent hover:underline">
             The SQL Editor works without an API key <ArrowRight className="size-3.5" />

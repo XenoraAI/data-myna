@@ -489,18 +489,18 @@ def test_postgres_with_mongodb(api, ai):
 
 # ── personal data (security/personal.py) ──────────────────────────────────
 
-@pytest.mark.parametrize("level", ["mask", "exclude"])
+@pytest.mark.parametrize("level", [None, "mask", "exclude"])
 def test_personal_columns_in_a_combined_question(api, ai, tmp_path, level):
     """Matched by a masked e-mail address, with every way to bring it into the answer."""
     ids = files(api, tmp_path, "Crm", CRM), files(api, tmp_path, "Shop", SHOP)
     try:
         for i, table, column in ((ids[0], "crm", "mail"), (ids[1], "shop", "buyer")):
             cat = yaml.safe_load(api.get(f"/datasources/{i}").json()["semanticYaml"])
-            cat["tables"][table]["columns"][column] = {"pii": level}
+            cat["tables"][table]["columns"][column] = {"pii": level} if level else {}
             assert api.patch(f"/datasources/{i}", json={"semanticYaml": yaml.safe_dump(cat)}).status_code == 200
         a, b = names(ids)
         queries = {a: "select mail, city, upper(mail) as up from crm", b: "select buyer, sum(amount) as total from shop group by 1"}
-        if level == "mask":
+        if level != "exclude":
             confirm(api, ids, "crm.mail", "shop.buyer")
         finals = [f"select c.city, s.total from {a} c join {b} s on c.match_1 = s.match_1 order by 2 desc", f"select c.*, s.* from {a} c join {b} s on c.match_1 = s.match_1",
                   f"select c.up as city, s.match_1 as m from {a} c join {b} s on c.match_1 = s.match_1", f"select to_json(c) as j from {a} c", f"select string_agg(mail, ',') as x from {a}"]
@@ -509,6 +509,9 @@ def test_personal_columns_in_a_combined_question(api, ai, tmp_path, level):
             ai.replies = [{**plan(ids, "crm.mail", "shop.buyer"), "queries": queries, "sql": sql}] * 3
             out = ask(api, ids)
             told = json.dumps([out, ai.seen, api.get(f"/datasources/{ids[0]}/history").json()]).lower()
+            if not level:  # like any other column
+                assert " join " not in sql or out["result"]["status"] == "ok" and "***" not in told and (sql == finals[0] or "a@x.no" in told), out
+                continue
             assert not any(v in told for v in ("a@x.no", "b@x.it", "c@x.fr", "d@x.de", "z@x.z")), sql
             if level == "exclude":
                 assert "mail" not in ai.seen[0].split("Sales by city")[0].lower().replace("e-mail", "") and out.get("result", {}).get("status") != "ok"

@@ -91,7 +91,7 @@ function Ai() {
       <section>
         <h2 className="mb-2 font-medium">Providers</h2>
         <ul className="divide-y rounded-xl border">{settings?.providers.map((p) => <ProviderRow key={p.id} p={p} />)}</ul>
-        <p className="mt-3 text-muted">You pay the provider directly for what you use. With a server on this computer, nothing leaves it.</p>
+        <p className="mt-3 text-muted">You pay the provider directly for what you use. It gets your questions, the names and descriptions of your tables and columns, some sample values, and the first rows of results, personal data included. With a server on this computer, nothing leaves it.</p>
       </section>
     </div>
   );

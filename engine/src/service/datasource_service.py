@@ -15,7 +15,7 @@ from llm.client import LlmClient
 from llm.consent import own_model
 from repository import datasource_repo, quality_repo
 from security import crypto, statements
-from semantic import catalog
+from semantic import catalog, old_marks
 from semantic.enricher import SemanticEnricher
 from service import schema_cache
 from service.schema_cache import live_schema
@@ -202,7 +202,7 @@ class DatasourceService:
             there, loaded = {t.name.lower() for t in adapter.introspect()}, {s["table"] for s in sources}
             touched = {*remove, *(i["table"] for i in items)}
             _agreed(sorted(t for t in touched if t in edited or (t in there and t not in loaded)), lose)
-            store.load(ds_id, items, remove, keep={k: row[k] for k in _KEPT})
+            store.load(ds_id, items, remove, keep={**{k: row[k] for k in _KEPT}, "config": {**cfg, "ownMarks": True}})
             try:
                 live = live_schema(adapter, f"{tenant_id}:{ds_id}", fresh=True)
                 new = {f"main.{i['table']}" for i in items if i["table"] not in loaded or i["table"] not in there}
@@ -228,7 +228,10 @@ class DatasourceService:
             _agreed(cfg.get("since") or [], lose)
             was = store.undo(ds_id)
             was["config"] = {**was["config"], "undo": False, "told": cfg.get("told", False)}
+            by_hand = was["config"].pop("ownMarks", False)
             try:  # what was written about the tables since then stays
+                if not by_hand:  # a copy that version 1.2.0 or an older one made
+                    was["semantic_yaml"] = old_marks.without(was["semantic_yaml"])
                 was["semantic_yaml"] = catalog.dump(catalog.merge(catalog.parse(was["semantic_yaml"]), catalog.parse(row["semantic_yaml"])))
             except ValueError:
                 pass

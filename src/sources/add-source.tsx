@@ -72,7 +72,7 @@ export function AddSource() {
       <Field label="Name">{(id) => <Input id={id} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} className="max-w-80" />}</Field>
       <Checkbox checked={enrich} onChange={setEnrich}>
         <span className="font-medium">Let AI describe the tables</span>
-        <span className="block text-muted">{hasAi ? "Better answers from the start. It sends the names of tables and columns and a few sample values to your AI provider." : "Needs an API key. You can do this later."}</span>
+        <span className="block text-muted">{hasAi ? "Better answers from the start. It sends the names of tables and columns and a few sample values to your AI provider, personal data included." : "Needs an API key. You can do this later."}</span>
       </Checkbox>
       {error && <ErrorNote error={error} />}
       <div className="flex items-center gap-3">

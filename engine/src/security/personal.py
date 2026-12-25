@@ -1,4 +1,5 @@
-"""Columns that hold personal data, for queries the AI wrote.
+"""Columns that a person marked in the business context (`pii`), for queries the AI wrote. Nothing is marked by itself:
+without a mark the AI reads every column that the context lists, whatever its name.
 
     exclude   the AI cannot use the column anywhere. Every table that has one is replaced by a subquery without it, so
               the database itself has nothing to give: not for *, a whole row, a join or a function.
@@ -6,7 +7,7 @@
               before the AI, a log or a saved chat gets the rows.
 
 Where each column of a result comes from is worked out from the parsed query (_Reader). What cannot be worked out counts
-as personal. A column that is not in the business context is treated like exclude. Views take the marks of the columns
+as personal, in a source with a mark. A column that the business context does not list is left out of queries. Views take the marks of the columns
 they are built on (view_marks). The SQL Editor does not come here: a person sees the real values there.
 
 A filter can still tell something about a masked value (how many emails start with "a"): that is what filtering means."""
@@ -203,7 +204,7 @@ class Checked:
             return [bool(lv) or n in bad for n, (_, lv) in zip(names, rel.cols)]
         # Not the columns that were expected (USING joins two into one, or the table has a new one): go by name
         known = {c for c, _ in rel.cols if c}
-        return [n in bad or (n not in known and bool(bad or rel.worst() or _looks_personal(n))) for n in names]
+        return [n in bad or (n not in known and bool(bad or rel.worst())) for n in names]
 
     def cover(self, res: dict) -> dict:
         """The result with *** for personal values. An empty cell stays empty."""
@@ -220,16 +221,12 @@ class Checked:
         return [f"{', '.join(res['masked'])}: personal data, shown as {HIDDEN} and not sent to the AI. The SQL Editor shows the values." + self.note]
 
 
-def _looks_personal(name: str) -> bool:
-    from semantic.catalog import detect_pii
-    return bool(detect_pii(name))
-
-
 class Personal:
-    """The marks of one data source. tables: {"schema.table": {column: level}}, every column that is known."""
+    """The marks of one data source. tables: {"schema.table": {column: level}}, every column that is known.
+    marked: a person marked something. If not, columns that the context does not list are left out, and no result is covered."""
 
-    def __init__(self, tables: dict[str, dict[str, int]], default_schema: str, routines: set[str] = frozenset(), unread: set[str] = frozenset()):
-        self.tables, self.default, self.routines, self.unread = tables, default_schema, routines, unread
+    def __init__(self, tables: dict[str, dict[str, int]], default_schema: str, routines: set[str] = frozenset(), unread: set[str] = frozenset(), marked: bool = True):
+        self.tables, self.default, self.routines, self.unread, self.marked = tables, default_schema, routines, unread, marked
         self.any_case = {k.lower(): v for k, v in tables.items()}
         self.active = any(lv for cols in tables.values() for lv in cols.values())
         shown = {c.lower() for cols in tables.values() for c, lv in cols.items() if lv < EXCLUDE}
@@ -264,7 +261,7 @@ class Personal:
         except UnsafeSQL:
             raise
         except Exception as e:  # an odd query must not pass unchecked
-            raise UnsafeSQL("This query could not be checked for personal data. Write it in a simpler way.") from e
+            raise UnsafeSQL("This query could not be checked. Write it in a simpler way.") from e
 
     def _check(self, sql: str, dialect: str) -> Checked:
         tree = sqlglot.parse_one(sql, read=dialect)
@@ -298,6 +295,8 @@ class Personal:
                     c.set("db", None)
                     c.set("catalog", None)
         run = tree.sql(dialect=dialect) if wrapped else sql
+        if not self.marked:
+            return Checked(run)
         # read again: after the exchange some nodes could still point at their old place
         rel = _Reader(self._base, dialect, self.routines).query(sqlglot.parse_one(run, read=dialect))
         unread = sorted(u.split(".", 1)[-1] for u in self.unread if u.lower() in used)
@@ -312,6 +311,8 @@ class Personal:
             return Checked(query)
         spec = json.loads(query)
         stages, bad = self._pipeline(spec["collection"], spec.get("pipeline") or [], set())
+        if not self.marked:
+            return Checked(json.dumps({**spec, "pipeline": stages}))
         names = [(p, MASK) for p in bad]
         return _Fields(json.dumps({**spec, "pipeline": stages}), _Rel(names))
 
@@ -483,21 +484,19 @@ def _mentions_path(node, gone: list[str]) -> str | None:
 
 def marks(cat: dict, live: list[Table], default_schema: str, definitions=None, dialect: str = "", routines=None) -> Personal:
     """cat: the business context. definitions() -> {"schema.view": its SELECT, or None}. Only asked when it matters."""
-    from semantic.catalog import detect_pii
-    by_name = {"exclude": EXCLUDE, "mask": MASK, None: CLEAN}
     specs = {(k if "." in k and not any(t.name == k and t.schema == default_schema for t in live) else f"{default_schema}.{k}"): v or {} for k, v in cat["tables"].items()}
     known, sure = {}, {}
     for t in live:
         cols = (specs.get(t.id) or {}).get("columns") or {}
-        # What the business context leaves out is not for the AI. A table without any column in it goes by the names.
-        known[t.id] = {c.name: level(cols[c.name]) if c.name in cols else EXCLUDE if cols else by_name[detect_pii(c.name)] for c in t.columns}
+        # What the business context leaves out is not for the AI.
+        known[t.id] = {c.name: level(cols[c.name]) if c.name in cols else EXCLUDE if cols else CLEAN for c in t.columns}
         if t.kind == "collection":  # a field that this sample of documents did not have
             known[t.id].update({c: level(s) for c, s in cols.items() if c not in known[t.id]})
         sure[t.id] = {c for c, s in cols.items() if (s or {}).get("pii")}
     unread: set[str] = set()
     views = [t for t in live if t.kind == "view"]
-    personal = any(lv for t in live for lv in known[t.id].values())
-    if personal and dialect and any(v.id in specs for v in views):
+    marked = any(level(s) for spec in specs.values() for s in (spec.get("columns") or {}).values())
+    if marked and dialect and any(v.id in specs for v in views):
         found = definitions() if definitions else {}
         done: dict[str, dict[str, int]] = {}
         real = {t.lower(): t for t in known}
@@ -527,10 +526,10 @@ def marks(cat: dict, live: list[Table], default_schema: str, definitions=None, d
         known = {name: follow(name) for name in known}
     used = {t: known[t] for t in known if t in specs}
     asked = set()
-    if personal and routines:
+    if marked and routines:
         said = json.dumps(cat.get("metrics") or {}, default=str).lower() + json.dumps(cat.get("rules") or [], default=str).lower()
         asked = {r.lower() for r in routines() if not re.search(rf"(?<!\w){re.escape(r.lower())}(?!\w)", said)}  # named there: the person trusts it
-    return Personal(used, default_schema, asked, unread & set(used))
+    return Personal(used, default_schema, asked, unread & set(used), marked)
 
 
 def _select(text: str, dialect: str):

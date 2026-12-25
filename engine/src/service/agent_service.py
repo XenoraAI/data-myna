@@ -3,7 +3,7 @@
 For questions one query can't answer: why / root cause, misspelled names, multi-step comparisons, and
 any prediction. The model chooses tools; code owns every guardrail:
   - run_sql and forecast go through the same sql_guard + read-only transaction + timeout as quick mode
-  - find_values fuzzy-matches stored text values (PII columns excluded)
+  - find_values fuzzy-matches stored text values (columns that a person marked excluded)
   - AGENT_MAX_STEPS caps tool calls; rows shown to the model are capped at AGENT_TOOL_ROWS
   - the final SQL is one the agent actually ran, so the table/chart match the answer
   - forecast: statistics in code (forecast/forecaster.py); the model only explains the numbers

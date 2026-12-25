@@ -1,5 +1,5 @@
-"""Columns marked as personal data, on every kind of database: whatever query the AI writes, no value of them reaches the
-AI, the answer, the saved history or a log. The files run always; a server when its address is set (test_editor_places.py)."""
+"""Personal data is treated like any other, on every kind of database, until a person marks a column. Then, whatever query
+the AI writes, no value of it reaches the AI, the answer, the saved history or a log. The files run always; a server when its address is set (test_editor_places.py)."""
 import json
 import logging
 import uuid
@@ -170,12 +170,23 @@ class Place(Server):
     def context(self):
         return yaml.safe_load(self.api.get(f"/datasources/{self.id}").json()["semanticYaml"])
 
+    def mark(self, marks: dict):
+        """These columns of people, and no others."""
+        cat = self.context()
+        for c, s in cat["tables"]["people"]["columns"].items():
+            s.pop("pii", None)
+            s.update({"pii": marks[c]} if c in marks else {})
+        r = self.api.patch(f"/datasources/{self.id}", json={"semanticYaml": yaml.safe_dump(cat)})
+        assert r.status_code == 200, r.text
+
 
 @pytest.fixture(scope="module", params=KINDS)
 def place(api, request, tmp_path_factory):
     if request.param != "files" and not URLS[request.param]:
         pytest.skip("address not set")
     p = Place(api, request.param, tmp_path_factory.mktemp("pii"))
+    p.new = p.context()
+    p.mark({"ssn": "exclude", "email": "mask", **({"home.phone": "mask"} if p.kind == "mongodb" else {})})
     yield p
     api.delete(f"/datasources/{p.id}")
     p.clean()
@@ -187,6 +198,39 @@ def leaks(*texts) -> list[str]:
 
 def history() -> str:
     return json.dumps(db.rows("select * from query_log"), default=str)
+
+
+def test_nothing_is_marked_or_held_back_by_itself(place, ai):
+    """A column with a name like email or ssn is a column like any other."""
+    assert not any("pii" in s for t in place.new["tables"].values() for s in t["columns"].values())
+    mongo, marked = place.kind == "mongodb", place.context()
+    place.mark({})
+    try:
+        ai.sql = '{"collection": "people", "pipeline": []}' if mongo else "select * from people"
+        for mode in ("quick",) if mongo else ("quick", "agent"):
+            ai.seen = []
+            out = place.ask("list people", mode=mode)
+            told = json.dumps(out)
+            assert "mail1@secret.no" in told and "SSN-00001" in told and HIDDEN not in told and '"masked"' not in told
+            assert "ssn" in ai.seen[0] and "HIDDEN VALUES" not in ai.seen[0] and "SSN-00001" in ai.seen[-1]
+        if mongo:
+            return
+        queries_ = ["select max(email) as x from people", "select contact as x from v_codes where id = 1", *([] if place.kind == "files" else
+                    ["select dbo.dm_mail(1) as x" if place.kind == "sqlserver" else "select dm_mail(1) as x"])]
+        for ai.sql in queries_:
+            assert "@secret" in json.dumps(place.ask("x?")["result"]["rows"]).lower(), ai.sql
+        ai.sql = "select ssn from people"
+        r = place.api.post(f"/datasources/{place.id}/assist", json={"runId": "n", "action": "write", "prompt": "codes", "sql": ""})
+        assert r.status_code == 200 and r.json()["sql"] == ai.sql
+        # a column that the business context does not list is left out, but covers nothing else
+        cat = place.context()
+        del cat["tables"]["people"]["columns"]["city"]
+        assert place.api.patch(f"/datasources/{place.id}", json={"semanticYaml": yaml.safe_dump(cat)}).status_code == 200
+        for ai.sql in ["select * from people", *queries_]:
+            out = place.ask("x?")["result"]
+            assert "@secret" in json.dumps(out["rows"]).lower() and HIDDEN not in json.dumps(out) and "Pune" not in json.dumps(out), ai.sql
+    finally:
+        assert place.api.patch(f"/datasources/{place.id}", json={"semanticYaml": yaml.safe_dump(marked)}).status_code == 200
 
 
 def test_no_query_brings_a_personal_value_out(place, ai, caplog):

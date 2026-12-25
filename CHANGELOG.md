@@ -2,6 +2,14 @@
 
 Versions follow [semver](https://semver.org).
 
+## 1.3.0, not released yet
+
+- Personal data is no longer held back. Before, the app marked columns with names such as `email`, `phone` or `salary` by itself, showed `***` in answers or refused the query. Now they are like any other column, in answers, charts, Investigate, tests of verified questions and questions about several sources.
+- The marks that the app made in your data sources are removed once, at the first start. The rest of the Business context stays as it is, and a copy of the app's data is made first. If you had set the same mark yourself, set it again: the saved data does not tell the two apart. Other marks that you made stay.
+- With a cloud AI provider, personal data can now be among the sample values and the first rows of a result that it gets. With a model on your own computer, nothing leaves it.
+- You can still keep a column from the AI: write `pii: mask` or `pii: exclude` in the Business context.
+- Old chats keep the `***` they were saved with. Ask again to see the values.
+
 ## 1.2.0, not released yet
 
 - Quality, a new page: answers that need attention, and your verified questions, for all data sources or one.
