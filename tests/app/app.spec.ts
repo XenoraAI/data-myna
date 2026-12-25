@@ -124,8 +124,10 @@ test("ask, follow up, investigate and open the query", async () => {
   await shot("04-answer-query");
   await page.getByRole("radio", { name: "Table" }).click();
   await expect(page.getByRole("row").nth(3)).toBeVisible();
-  await page.getByRole("button", { name: /Mark as correct/ }).click();
-  await expect(page.getByText("Marked as correct").first()).toBeVisible();
+  await page.getByRole("button", { name: "Good answer" }).click();
+  await page.getByRole("button", { name: "Save as a verified question" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click(); // its rows are in the chat, so it need not run first
+  await expect(page.locator("article").getByText("Saved as a verified question")).toBeVisible();
   await page.getByLabel("Your question").fill("Top 10 customers by revenue");
   await page.keyboard.press("Enter");
   await expect(page.locator("article")).toHaveCount(2);
@@ -155,6 +157,101 @@ test("an answer that was cut says so", async () => {
   await page.reload();
   await page.getByRole("complementary").getByRole("button", { name: "List every order" }).first().click();
   await expect(page.getByText(/^Only the first 5,000 rows are shown/)).toBeVisible();
+});
+
+test("quality: vote, correct the query, test verified questions", async () => {
+  const dialog = page.getByRole("dialog"), main = page.getByRole("main");
+  await nav("Quality");
+  await expect(page.getByText("Nothing needs attention")).toBeVisible();
+  await expect(page.getByText(/in the last 30 days, 1 of 1 vote good\. 1 verified question, not tested yet\./)).toBeVisible();
+  await shot("70-quality-empty");
+  await nav("New question");
+  await page.getByLabel("Your question").fill("Which categories sell best?");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("canvas").first()).toBeVisible();
+  await page.getByRole("button", { name: "Something is wrong" }).click();
+  await page.getByRole("radio", { name: "Wrong number" }).click();
+  await page.getByLabel("Note").fill("I want the number of orders");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Correct the query" }).scrollIntoViewIfNeeded();
+  await shot("71-vote-down");
+  const sent = await questionsSent();
+
+  await nav("Quality");
+  const row = main.getByRole("listitem").filter({ hasText: "Which categories sell best?" });
+  await expect(row).toContainText("Voted down: wrong number. “I want the number of orders”");
+  await shot("72-needs-attention");
+  await row.getByRole("button", { name: "Mark as resolved" }).click();
+  await row.getByRole("button", { name: "Undo" }).click();
+  await row.getByRole("button", { name: "More for Which categories sell best?" }).click();
+  await page.getByRole("menuitem", { name: "Add a hint…" }).click();
+  await dialog.getByRole("textbox").fill("Best sellers are counted in orders");
+  await dialog.getByRole("button", { name: "Add hint" }).click();
+  await expect(dialog).toHaveCount(0);
+  await row.getByRole("button", { name: "Correct the query" }).click();
+  const query = dialog.getByLabel("Query", { exact: true }), save = dialog.getByRole("button", { name: "Save", exact: true });
+  await query.fill("delete from orders");
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await query.fill("select p.category, count(*) as orders from orders o join products p on p.product_id = o.product_id group by 1 order by 2 desc");
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("row").nth(3)).toBeVisible();
+  await shot("73-correct-the-query");
+  await save.click();
+  await expect(page.getByText("Nothing needs attention")).toBeVisible();
+
+  await page.getByRole("tab", { name: /Verified questions/ }).click();
+  await page.getByRole("button", { name: "Test all" }).click();
+  await expect(dialog).toContainText("2 AI requests, or up to 6");
+  await shot("74-before-a-test");
+  expect(await questionsSent()).toBe(sent); // nothing yet
+  await dialog.getByRole("button", { name: "Start the tests" }).click();
+  const best = main.getByRole("listitem").filter({ hasText: "Which categories sell best?" }), months = main.getByRole("listitem").filter({ hasText: "Revenue by month" });
+  await expect(best).toContainText("Different result");
+  await expect(months).toContainText("Passed");
+  expect(await questionsSent()).toBe(sent + 2);
+  await expect(page.getByText("1 of 2 verified questions passed at the last test.")).toBeVisible();
+  await best.getByRole("button", { expanded: false }).first().click();
+  await expect(best.getByRole("heading", { name: /Query of the AI/ })).toBeVisible();
+  await shot("75-different-result");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(880, 560));
+  await shot("76-quality-small");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
+
+  // Edited: its last test was about another question. Stopped: no result.
+  await months.getByRole("button", { name: "More for Revenue by month" }).click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
+  await dialog.getByLabel("Question").fill("Slow revenue by month");
+  await save.click();
+  await expect(months).toHaveCount(0);
+  const slow = main.getByRole("listitem").filter({ hasText: "Slow revenue by month" });
+  await slow.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(dialog).toContainText("1 AI request, or up to 3");
+  await dialog.getByRole("button", { name: "Start the test" }).click();
+  await expect(slow).toContainText("Testing now");
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(slow).toContainText("Not tested yet");
+  await slow.getByRole("button", { name: "More for Slow revenue by month" }).click();
+  await page.getByRole("menuitem", { name: "Remove" }).click();
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(slow).toHaveCount(0);
+
+  // The vote is part of the chat
+  await page.reload();
+  await page.getByRole("complementary").getByRole("button", { name: "Which categories sell best?" }).first().click();
+  await expect(page.getByLabel("Note")).toHaveValue("I want the number of orders");
+  await expect(page.getByRole("button", { name: "Something is wrong" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("article").getByText("Saved as a verified question")).toHaveCount(0); // it was corrected on the Quality page
+  await page.getByLabel("Your question").fill("Revenue by month, voted down");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("article")).toHaveCount(2);
+  await page.locator("article").nth(1).getByRole("button", { name: "Something is wrong" }).click();
+  await expect(page.locator("article").nth(1).getByText("What is wrong?").first()).toBeVisible();
+  await nav("Quality");
+  await main.getByRole("button", { name: "Revenue by month, voted down", exact: true }).click();
+  await expect(page.locator("article").nth(1)).toBeInViewport();
+  expect(problems).toEqual([]);
 });
 
 test("leaving a chart that is still being drawn", async () => {
@@ -877,6 +974,16 @@ test("dark mode, and everything is still there after a restart", async () => {
   await expect(page.locator("article")).toHaveCount(3);
   await page.locator("article").first().scrollIntoViewIfNeeded();
   await shot("15-dark-answer");
+  await page.getByRole("complementary").getByRole("button", { name: "Which categories sell best?", exact: true }).click();
+  await page.locator("article").first().getByText("What is wrong?").first().scrollIntoViewIfNeeded();
+  await shot("77-dark-vote-down");
+  await nav("Quality");
+  await expect(page.getByRole("main").getByText("Revenue by month, voted down")).toBeVisible();
+  await shot("78-dark-needs-attention");
+  await page.getByRole("tab", { name: /Verified questions/ }).click();
+  await page.getByRole("main").getByRole("listitem").filter({ hasText: "Which categories sell best?" }).getByRole("button", { expanded: false }).first().click(); // its last test was kept
+  await expect(page.getByRole("heading", { name: /Query of the AI/ })).toBeVisible();
+  await shot("79-dark-different-result");
   await nav("SQL Editor");
   await page.getByRole("tab", { name: "Monthly revenue" }).click();
   await page.getByRole("button", { name: "Run", exact: true }).click();

@@ -2,8 +2,14 @@
 
 Versions follow [semver](https://semver.org).
 
-## 1.0.1 (not released yet)
+## 1.2.0, not released yet
 
+- Quality, a new page: answers that need attention, and your verified questions, for all data sources or one.
+- Thumb up and thumb down below each answer, with a reason and a note. They stay on your computer. They take the place of "Mark as correct": after a thumb up, choose "Save as a verified question".
+- Correct a wrong answer: change its query, look at the rows, and save it as a verified question. Or add a hint to the Business context.
+- Edit, remove and test verified questions. A test asks the AI again without showing it your query, and compares both results. The app says how many AI requests that takes before it starts.
+- After a thumb down, the same question is answered anew, not from memory.
+- Data from version 1.0.0 opens as it is, and version 1.0.0 can still open it afterwards.
 - Linux: the `.deb` now also installs the libraries `libgbm1` and `libasound2`. On a minimal Ubuntu without them, DataMyna 1.0.0 was installed but did not open.
 
 ## 1.0.0, 2026-12-24

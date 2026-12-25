@@ -295,10 +295,28 @@ def test_verified_and_starter_questions(place, ai):
     for sql in tricks(place.kind):
         r = place.api.post(f"/datasources/{place.id}/verified", json={"question": "All gone?", "sql": sql})
         assert r.status_code in (400, 422), (sql, r.text)
+        assert place.api.post(f"/datasources/{place.id}/verified/preview", json={"sql": sql, "runId": "p"}).status_code in (400, 422), sql
         assert place.now() == before, sql
     ai.sql = tricks(place.kind)[0]
     assert place.api.post(f"/datasources/{place.id}/suggestions", json={"runId": "s"}).status_code == 400
     assert place.now() == before
+
+
+def test_testing_a_verified_question(place, ai):
+    before, at = place.now(), f"/datasources/{place.id}/verified"
+    good = json.dumps({"collection": T, "pipeline": []}) if place.kind == "mongodb" else f"select * from {T}"
+    question = {"question": "Which items?"}
+    assert place.api.post(at, json={**question, "sql": good}).status_code == 204
+    try:
+        ai.sql = good
+        r = place.api.post(f"{at}/test", json={**question, "runId": "t"}).json()
+        assert r["status"] == "passed" and r["expected"]["rowCount"] == 3, r
+        for sql in tricks(place.kind):
+            ai.sql = sql
+            assert place.api.post(f"{at}/test", json={**question, "runId": "t"}).json()["status"] == "failed", sql
+            assert place.now() == before, sql
+    finally:
+        assert place.api.request("DELETE", at, json=question).status_code == 204
 
 
 def test_text_in_the_data_and_the_business_context_gives_no_rights(place, ai):

@@ -13,6 +13,7 @@ Read CONTRIBUTING.md first: set-up, checks, folder map and rules.
 - No source changes its provider unasked: not one set to a local model (`custom/…` on this computer or an agreed private network), and not one whose provider was removed. `llm/consent.py` decides; `providers.resolve` refuses as the last line. Give every new AI call the model from there.
 - The app opens without its saved keys when the keychain refuses (`electron/keys.ts`): the engine then gets no key, and `security/crypto.py` neither saves nor opens a secret. A refusal lasts as long as the process, so only a new start asks again. Never show a message box without a window as its parent: macOS then stops the whole app, Quit included.
 - Tests use keychain entries with a suffix, made by the app itself, so that macOS asks nobody (`tests/app/keys.spec.ts`).
+- A vote is part of the answer's message in the chat. Table `answer` is only an index of the answers, written with the chat (`repository/quality_repo.py`), so what is deleted from a chat is gone there too. Votes and notes never go to the AI. A test of a verified question starts only by a click, asks without the saved query (`fresh`), and never on a schedule.
 - State that must survive a change of screen lives in stores (`src/lib/state.ts`, `src/lib/chats.ts`), not in components. The SQL Editor stays mounted.
 - Use the tokens in `src/styles.css` and the parts in `src/ui/primitives.tsx`. No new colors in components.
 - After changing the interface, run `npm run test:app` and look at the pictures in `test-results/shots`, light and dark.

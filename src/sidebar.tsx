@@ -1,5 +1,5 @@
 import { APP_NAME } from "@/lib/name";
-import { Database, Loader2, MessageSquare, MoreHorizontal, PanelLeft, Pencil, Pin, PinOff, Search, Settings, FileCode2, SquareTerminal, Trash2, X } from "lucide-react";
+import { Database, ListChecks, Loader2, MessageSquare, MoreHorizontal, PanelLeft, Pencil, Pin, PinOff, Search, Settings, FileCode2, SquareTerminal, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type Chat } from "./lib/api";
 import { forgetChat, useOpenChats } from "./lib/chats";
@@ -43,7 +43,7 @@ function ChatRow({ chat, active, busy }: { chat: Chat; active: boolean; busy: bo
         <Input autoFocus aria-label="Chat name" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") rename(); }} />
       </Dialog>
       {dialog === "delete" && (
-        <Confirm title="Delete this chat?" text={`"${chat.title}" and its answers are removed from this computer. This can't be undone.`} action="Delete chat" onClose={() => setDialog(null)}
+        <Confirm title="Delete this chat?" text={`"${chat.title}" and its answers, with your votes on them, are removed from this computer. This can't be undone.`} action="Delete chat" onClose={() => setDialog(null)}
           onConfirm={async () => {
             forgetChat(chat.id);
             await api.deleteChat(chat.id);
@@ -83,6 +83,7 @@ export function Sidebar() {
         <NavItem icon={MessageSquare} label="New question" keys="N" to={{ name: "ask", chat: null }} active={current === null} />
         <NavItem icon={FileCode2} label="SQL Editor" keys="2" to={{ name: "editor" }} active={now.name === "editor"} />
         <NavItem icon={Database} label="Data sources" keys="3" to={{ name: "sources" }} active={now.name === "sources"} />
+        <NavItem icon={ListChecks} label="Quality" keys="4" to={{ name: "quality" }} active={now.name === "quality"} />
       </nav>
       <div className="mt-4 flex h-7 items-center px-2">
         {q === null ? <>

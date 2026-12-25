@@ -49,6 +49,7 @@
     <a href="#investigate">Investigate</a>
     <a href="#predict">Predictions</a>
     <a href="#several">Several sources</a>
+    <a href="#quality">Quality</a>
     <p>SQL</p>
     <a href="#editor">SQL Editor</a>
     <a href="#changes">Change data</a>
@@ -166,7 +167,7 @@ npm run dev</code></pre>
     <code>exclude</code> if that is too much. Chats from before you marked a column keep what they show.</p>
     <p>For simple rules in your own words, use <b>Answers</b>, then <b>Instructions</b>. For example: revenue excludes
     cancelled orders; the year starts in April.</p>
-    <p>When an answer is right, choose <b>Mark as correct</b> below it. Similar questions then follow its query.</p>
+    <p>When an answer is right, choose the thumb up below it, then <b>Save as a verified question</b>. Similar questions then follow its query. See <a href="#quality">Quality</a>.</p>
     <figure>
       <div class="cut"><div class="screen"><picture><source srcset="screenshots/business-context-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/business-context.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="The Business context tab of the sample shop with descriptions of its tables and columns"></picture></div></div>
       <figcaption>A measure, two rules and the description of a table.</figcaption>
@@ -228,6 +229,36 @@ npm run dev</code></pre>
       <div class="cut"><div class="screen"><picture><source srcset="screenshots/excel-and-database-dark.webp" media="(prefers-color-scheme:dark)"><img src="screenshots/excel-and-database.webp" width="2240" height="1480" loading="lazy" decoding="async" alt="Target and revenue of four categories in one table"></picture></div></div>
       <figcaption>Revenue from the shop database, targets from an Excel file.</figcaption>
     </figure>
+    <h2 id="quality">Quality</h2>
+    <p>Below each answer are a thumb up and a thumb down. After a thumb down you can say what is wrong: <b>Wrong number</b>,
+    <b>Wrong table</b>, <b>Did not understand</b> or <b>Other</b>, with a note. Click the thumb again to take your vote back.
+    Votes and notes stay on your computer.</p>
+    <p><b>Quality</b> in the sidebar shows all of it, for all data sources or for one.</p>
+    <h3>Needs attention</h3>
+    <p>Answers that you voted down, that failed, or where the AI corrected its own query two times or more, the newest first.
+    Questions that failed because the AI provider or the database could not be reached are not listed. For each answer you can:</p>
+    <ul>
+      <li>open its chat, or its query in the SQL Editor</li>
+      <li><b>Correct the query</b>. Run it, look at the rows, and save it as a verified question.</li>
+      <li><b>Add a hint</b>: a rule for the Business context, such as "revenue leaves out cancelled orders"</li>
+      <li>mark it as resolved</li>
+    </ul>
+    <p>If you ask a question again, the new answer takes the place of the old one, and the old vote goes with it. The same happens when you delete the chat or its data source.</p>
+    <h3>Verified questions</h3>
+    <p>Questions with a query that you trust. The AI gets those that are closest to a new question as examples, up to six. Write
+    them so that they are complete on their own: "Revenue by month for 2025", not "the same for 2025".</p>
+    <p><b>Test</b> and <b>Test all</b> check whether the AI still finds the right answer, for example after you changed the model or
+    the Business context. The AI gets the question without your saved query. Then both queries run, read-only, and the app compares the rows:</p>
+    <ul>
+      <li><b>Passed</b>: the same values. More columns, another order of the columns, and values that one query rounded to two places or more are fine. The order of the
+      rows counts only when the question asks for it, such as "top 10" or "sorted by name".</li>
+      <li><b>Different result</b>: click it to see both results side by side. Your saved query may also be the one to correct.</li>
+      <li><b>Failed</b>: the AI asked back or found no query that runs, or your saved query does not run any more.</li>
+      <li><b>Could not compare</b>: the saved query finds no rows, more rows than an answer may have, or only personal data. The AI is not asked then.</li>
+    </ul>
+    <p>A test is one request to your AI provider, up to three if the AI has to correct its query. The app says how many before it
+    starts, and never starts a test by itself. <b>Stop</b> ends it.</p>
+    <p>An answer from several sources can have a vote, but cannot be saved as a verified question yet.</p>
     <h2 id="editor">SQL Editor</h2>
     <ul>
       <li><b>Tables</b> on the left shows every database and schema that your login can open. Double-click a table to see its rows. Right-click it for more, such as its structure.</li>
@@ -282,7 +313,7 @@ npm run dev</code></pre>
 
     <h2 id="privacy">Privacy and safety</h2>
     <h3>What stays on your computer</h3>
-    <p>Chats, connections, saved queries and loaded files are in one folder. <b>Settings</b>, <b>General</b> shows it.
+    <p>Chats, your votes and notes on answers, connections, saved queries and loaded files are in one folder. <b>Settings</b>, <b>General</b> shows it.
     API keys and database passwords are encrypted, and the key for that is protected by your system: the macOS Keychain, Windows
     data protection, or the Linux keyring. There is no telemetry.</p>
     <p>While it is open, DataMyna copies its own database into the folder <code>backups</code> there, at most every half
@@ -296,6 +327,7 @@ npm run dev</code></pre>
         <tr><td>choose <b>Suggest questions with AI</b></td><td>the names and descriptions of the tables of the chosen data source, with the values listed in its Business context</td></tr>
         <tr><td>ask a question</td><td>the question and the earlier ones of the chat, the names and descriptions of your tables and columns, some sample values, and the first rows of the result: up to 50 in Quick, up to 30 for each step in Investigate</td></tr>
         <tr><td>ask about several sources</td><td>the same for all of them, but only the first rows of the final result. The rows of each source are matched on your computer and then dropped.</td></tr>
+        <tr><td>test a verified question</td><td>the same as for a question in Quick, but no rows of the result, and not your saved query. Your votes and notes are never sent.</td></tr>
         <tr><td>let AI describe tables</td><td>names of tables and columns, and a few sample values</td></tr>
         <tr><td>use AI in the SQL Editor</td><td>your request, the query, any error message without the values in it, and the names and descriptions of your tables with some sample values. For an explanation, only the query.</td></tr>
         <tr><td>use a local model</td><td>nothing leaves your computer, if the server runs on it</td></tr>
@@ -332,7 +364,7 @@ npm run dev</code></pre>
         <tr><td>New question</td><td><kbd>Ctrl</kbd> <kbd>N</kbd></td></tr>
         <tr><td>New query tab</td><td><kbd>Ctrl</kbd> <kbd>T</kbd></td></tr>
         <tr><td>Add data source</td><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>A</kbd></td></tr>
-        <tr><td>Ask, SQL Editor, Data sources</td><td><kbd>Ctrl</kbd> <kbd>1</kbd>, <kbd>2</kbd>, <kbd>3</kbd></td></tr>
+        <tr><td>Ask, SQL Editor, Data sources, Quality</td><td><kbd>Ctrl</kbd> <kbd>1</kbd>, <kbd>2</kbd>, <kbd>3</kbd>, <kbd>4</kbd></td></tr>
         <tr><td>Run the statement</td><td><kbd>Ctrl</kbd> <kbd>Enter</kbd></td></tr>
         <tr><td>Run the whole tab</td><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Enter</kbd></td></tr>
         <tr><td>Find and replace</td><td><kbd>Ctrl</kbd> <kbd>F</kbd></td></tr>
@@ -352,7 +384,7 @@ npm run dev</code></pre>
     <b>Check and save</b> in Settings, which reads the list of models again.</p>
     <h3>An answer is wrong</h3>
     <p>Look at <b>Assumed</b> and <b>Show the query</b>. Then name the table or measure in your question, or correct the
-    <a href="#context">Business context</a> so that the next answer is right too.</p>
+    <a href="#context">Business context</a> so that the next answer is right too. Or choose the thumb down and <b>Correct the query</b>.</p>
     <h3>"DataMyna can't open its saved keys"</h3>
     <p>Your system's keychain refused access, for example because you chose Deny. Chats, files and the SQL Editor on files work. AI answers and
     saved database passwords are off, and new ones can't be saved. Choose <b>Try again</b>: the app opens again and the system asks once more.
@@ -375,6 +407,7 @@ npm run dev</code></pre>
       <li>AI can be wrong. Check the query before you rely on a number.</li>
       <li>An answer shows at most 5,000 rows, and says so when it was cut. An export from the SQL Editor has all rows; Excel can hold about one million.</li>
       <li>A query that reads may run for one minute, a change for ten.</li>
+      <li>A test of a verified question compares results of today. It cannot tell which of two different results is right.</li>
       <li>Several sources: two or three, in Quick only. Up to 500,000 rows are read from each.</li>
       <li>A data source can use up to 500 tables for questions.</li>
       <li>MongoDB can be read, not changed. Investigate and predictions do not work with MongoDB yet.</li>
