@@ -1,16 +1,16 @@
 name: Release
 
-# Nothing here starts by itself on a push to main; that only builds and tests the installers (package.yml). To release:
-# 1. Set a new `version` in package.json and merge it to main. Wait until CI has passed on that commit.
-# 2. Start this workflow by hand on main with "release" ticked, or push the tag vX.Y.Z of that commit.
-# 3. `prepare` stops unless CI passed on exactly this commit.
-# 4. `package` (package.yml) builds the installers on each system and walks through the packaged app.
-# 5. `draft` puts them all in one DRAFT release. A maintainer reviews and publishes it; the tag is made then, if it is not there.
+# Each push to main builds the installers and tests them (package.yml). When it brings a new `version` in package.json, one
+# without a tag or a release, it also makes the DRAFT release of that version, once CI has passed on the same commit.
+# A maintainer reviews the draft and publishes it; GitHub makes the tag then. RELEASING.md has the steps.
 #
-# A manual run without "release" builds the installers and publishes nothing.
+# By hand, on main: with "release" ticked it makes the draft too, or puts new installers into the draft that is there.
+# Without, on any branch, it builds the installers and publishes nothing.
+# A pushed tag vX.Y.Z works as well. No way replaces anything in a published release.
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -34,11 +34,11 @@ jobs:
       contents: read
       actions: read # to see the result of CI
     outputs:
+      build: ${{ steps.decide.outputs.build }}
       publish: ${{ steps.decide.outputs.publish }}
       tag: ${{ steps.decide.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-        with: { fetch-depth: 0 } # with the tags
       - name: Decide whether this run is a release
         id: decide
         env:
@@ -48,24 +48,24 @@ jobs:
 
   package:
     needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     uses: ./.github/workflows/package.yml
 
   draft:
     needs: [prepare, package]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60 # it may have to wait for CI
     permissions:
-      contents: write # to make the release
+      contents: write # to see drafts and make the release
+      actions: read # to see the result of CI
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { pattern: installers-*, path: installers, merge-multiple: true }
-      - name: Make the draft, or add the files to the release that was already made for this tag
-        run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then gh release upload "$TAG" installers/* --clobber
-          else gh release create "$TAG" installers/* --draft --target "$GITHUB_SHA" --title "DataMyna ${TAG#v}" --notes-file .github/release-notes.md; fi
+      - name: Wait for CI, then make the draft
+        run: node scripts/may-release.mjs draft
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE: ${{ inputs.release }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

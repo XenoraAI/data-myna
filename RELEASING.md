@@ -1,12 +1,14 @@
 # Releasing
 
 1. Set the new `version` in `package.json` ([semver](https://semver.org)), run `npm install --package-lock-only`, add the section to `CHANGELOG.md`, with the date, and write [the release notes](.github/release-notes.md).
-2. Merge that to `main` and wait until [CI](.github/workflows/ci.yml) has passed on that commit. A push to `main` releases nothing; it only [builds the installers and tests them](.github/workflows/package.yml).
-3. In the **Actions** tab, open **Release**, choose **Run workflow** on `main` and tick **Make a draft release of this version**. The [release workflow](.github/workflows/release.yml) stops if CI did not pass on exactly this commit, or if the version has a tag already. Then it builds the installers for macOS (Apple silicon and Intel), Windows and Linux.
-4. The Linux installers are built [on an old system in Docker](scripts/linux.Dockerfile), and the `.deb` is [installed and opened](scripts/check-deb.sh) on clean Ubuntu systems. Each build also walks through the packaged app. If one fails, there is no draft release: fix it, or start the failed job again.
-5. Open the draft under **Releases**, check that all installers are there, read the notes and publish it. GitHub makes the tag then.
+2. Merge that to `main`. The [release workflow](.github/workflows/release.yml) builds the installers for macOS (Apple silicon and Intel), Windows and Linux. The Linux installers are built [on an old system in Docker](scripts/linux.Dockerfile), and the `.deb` is [installed and opened](scripts/check-deb.sh) on clean Ubuntu systems. Each build also walks through the packaged app.
+3. When all of that and [CI](.github/workflows/ci.yml) have passed on that commit, the workflow makes a draft release. If something failed, there is none: start the failed job again, or merge a fix.
+4. Open the draft under **Releases**, check that all installers are there, read the notes and publish it. GitHub makes the tag then. Nothing is published without you.
+5. Then update [the website](#the-website).
 
-Pushing a tag such as `v1.0.0` by hand instead of step 3 works too; it must match `package.json`, and CI must have passed on its commit. If you made the release on GitHub first, the installers are added to it once they pass their tests. To try the installers without a release, start the workflow without the tick: they are attached to that run.
+A merge that does not change the version builds and tests the installers too, but makes no release. If a draft of the version is there already, a merge leaves it as it is. To put newer installers into it, open **Release** in the **Actions** tab, choose **Run workflow** on `main` and tick **Make a draft release of this version**. That also makes a draft that is missing. Its notes stay as they are.
+
+Pushing a tag such as `v1.0.0` by hand works too; it must match `package.json`, and CI must have passed on its commit. If you made the release on GitHub first, the installers are added to it once they pass their tests. A published release that has files is never changed. To try the installers without a release, start the workflow on any branch without the tick: they are attached to that run.
 
 The app ID (`appId` in `package.json`) and the app's name (`src/lib/name.ts`) must not change after the first release: the system uses them to find the user's data and key.
 
@@ -18,7 +20,7 @@ To publish it with GitHub Pages, choose **Settings**, **Pages**, **Deploy from a
 
 To let Google find it, add that address as a property in [Search Console](https://search.google.com/search-console) and submit `sitemap.xml` there. There is no `robots.txt`: search engines read it only at the root of a host, so it would do nothing in a project site.
 
-After you publish a release, put its version into `RELEASE` at the top of `docs/site.js`. The Download part then links to its files. While `RELEASE` is empty, the site says that there is no installer yet.
+Every push to `main` puts `docs/` online, but a release is only public when you publish it. So keep texts about a new version on a branch of their own, and merge it after that. After you publish a release, put its version into `RELEASE` at the top of `docs/site.js`. The Download part then links to its files. While `RELEASE` is empty, the site says that there is no installer yet.
 
 ## Signing
 

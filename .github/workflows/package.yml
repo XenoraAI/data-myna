@@ -1,11 +1,9 @@
 name: Installers
 
 # Builds the installers on each system, keeps them with the run, and walks through the packaged app. It publishes nothing.
-# It runs on each push to main, so a problem shows before a release, and as a part of release.yml.
+# It is a part of release.yml, which runs on each push to main, so a problem shows before a release.
 
 on:
-  push:
-    branches: [main]
   workflow_call:
 
 permissions:
