@@ -43,6 +43,9 @@ jobs:
             release/*.exe
             release/*.AppImage
             release/*.deb
+      - name: Install the .deb on clean Ubuntu systems and open it # the runner has libraries that a new system may lack
+        if: runner.os == 'Linux'
+        run: bash scripts/check-deb.sh release/*.deb
       - name: Walk through the packaged app # a Python module can be missing only there
         run: ${{ matrix.screen }} npx playwright test
         env:

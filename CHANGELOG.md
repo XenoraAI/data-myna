@@ -2,6 +2,10 @@
 
 Versions follow [semver](https://semver.org).
 
+## 1.0.1 (not released yet)
+
+- Linux: the `.deb` now also installs the libraries `libgbm1` and `libasound2`. On a minimal Ubuntu without them, DataMyna 1.0.0 was installed but did not open.
+
 ## 1.0.0, 2026-12-24
 
 The first version.
