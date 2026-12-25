@@ -85,6 +85,7 @@ function buildMenu() {
         { label: "Ask", accelerator: "CmdOrCtrl+1", click: send("ask") },
         { label: "SQL Editor", accelerator: "CmdOrCtrl+2", click: send("editor") },
         { label: "Data sources", accelerator: "CmdOrCtrl+3", click: send("sources") },
+        { label: "Quality", accelerator: "CmdOrCtrl+4", click: send("quality") },
         { label: "Show or hide sidebar", accelerator: "CmdOrCtrl+B", click: send("sidebar") },
         { id: "terminal", label: "Terminal", accelerator: "Ctrl+`", click: send("terminal") },
         { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { role: "togglefullscreen" },

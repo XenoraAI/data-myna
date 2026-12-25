@@ -1,7 +1,7 @@
 import { FileCode2, Pencil, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, toError, uid, type ApiError, type Datasource, type Starters } from "@/lib/api";
-import { askIn, openChat, othersOf, sendToOf, stop, STOPPED, useOpenChats } from "@/lib/chats";
+import { askIn, openChat, othersOf, sendToOf, stop, STOPPED, useOpenChats, voteOn } from "@/lib/chats";
 import type { Message } from "@/lib/nlsql/types";
 import { ai, chats, currentSource, goneName, loadSources, modelGone, openInEditor, sources, toastError, view } from "@/lib/state";
 import { Header } from "@/ui/header";
@@ -60,7 +60,7 @@ function NeedsModel() {
   );
 }
 
-export function AskScreen({ chat }: { chat: string | null }) {
+export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
   const open = useOpenChats();
   const list = sources.use() ?? [];
   const picked = currentSource.use();
@@ -73,6 +73,7 @@ export function AskScreen({ chat }: { chat: string | null }) {
   const [missing, setMissing] = useState<ApiError>();
   const scroller = useRef<HTMLDivElement>(null);
   const lastAnswer = useRef<HTMLElement>(null);
+  const [target, setTarget] = useState(at); // shown first, until something new is asked
 
   useEffect(() => { if (chat) openChat(chat).catch((e) => setMissing(toError(e))); }, [chat]);
 
@@ -104,6 +105,7 @@ export function AskScreen({ chat }: { chat: string | null }) {
     void askIn(id, source.id, question.trim(), agent && !others.length, from, others, choice);
     setText("");
     setEditing(undefined);
+    setTarget(undefined);
     if (!chat) view.set({ name: "ask", chat: id });
   }
 
@@ -161,7 +163,7 @@ export function AskScreen({ chat }: { chat: string | null }) {
         </ErrorNote>
       );
     }
-    return <ResultCard r={m.result} question={q} several={!!others.length} source={gone ? undefined : source} chat={chat} busy={busy} onAsk={(next) => send(next)} onRetry={(choice) => send(q, i - 1, choice)} />;
+    return <ResultCard r={m.result} question={q} several={!!others.length} source={gone ? undefined : source} chat={chat} id={m.id} vote={m.vote} onVote={(v) => voteOn(chat, m.id, v)} busy={busy} onAsk={(next) => send(next)} onRetry={(choice) => send(q, i - 1, choice)} />;
   };
 
   return (
@@ -176,7 +178,7 @@ export function AskScreen({ chat }: { chat: string | null }) {
           {chat && !c && !missing && <Spinner label="Opening the chat" />}
           {messages.map((m, i) => m.role === "user"
             ? <Question key={m.id} text={m.text} onEdit={busy || gone ? undefined : () => { setText(m.text); setEditing(i); }} />
-            : <article key={m.id} ref={i === messages.length - 1 ? lastAnswer : undefined} aria-live="polite" className="scroll-mt-5">{answer(m, i)}</article>)}
+            : <article key={m.id} ref={(target ? m.id === target : i === messages.length - 1) ? lastAnswer : undefined} aria-live="polite" className="scroll-mt-5">{answer(m, i)}</article>)}
           {last?.role === "user" && !busy && !gone && <Button icon={RotateCcw} onClick={() => send(last.text, messages.length - 1)}>Get the answer</Button>}
         </div>
       </div>

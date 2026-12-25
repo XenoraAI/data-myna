@@ -154,7 +154,7 @@ function Context({ s, done, describe, describing }: Props) {
   const { busy, error, run } = useAction();
   return (
     <div className="space-y-4">
-      <p className="max-w-[640px] text-muted">What the AI knows about your data: what tables and columns mean, how a measure is calculated, and the questions you marked as correct. Correct a description here and answers follow it.</p>
+      <p className="max-w-[640px] text-muted">What the AI knows about your data: what tables and columns mean, how a measure is calculated, and your verified questions. Correct a description here and answers follow it.</p>
       <DescribeStatus id={s.id} unsaved={yaml !== s.semanticYaml} describe={describe} />
       {!describing && <YamlEditor value={s.semanticYaml} onChange={setYaml} />}
       {error && <ErrorNote error={error} />}
@@ -287,7 +287,7 @@ export function SourceDetail({ id }: { id: string }) {
         <Input autoFocus aria-label="Name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) rename(); }} />
       </Dialog>
       {dialog === "delete" && <Confirm title={`Delete "${s.name}"?`} action="Delete data source" onClose={() => setDialog(undefined)}
-        text={`Its connection, business context, saved queries and history are removed from this computer. ${files ? "Your original files stay." : "The database itself is not touched."} This can't be undone.`}
+        text={`Its connection, business context, verified questions, chats with your votes, saved queries and history are removed from this computer. ${files ? "Your original files stay." : "The database itself is not touched."} This can't be undone.`}
         onConfirm={async () => { await api.deleteSource(id); await loadSources(); view.set({ name: "sources" }); }} />}
     </Page>
   );

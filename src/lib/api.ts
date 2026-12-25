@@ -1,6 +1,6 @@
 import { APP_NAME } from "./name";
 import type { Desktop } from "../../electron/preload";
-import type { Cell, Message, Result, Rows, Step, Match, SendTo } from "./nlsql/types";
+import type { Cell, Message, Result, Rows, Step, Match, SendTo, Vote } from "./nlsql/types";
 
 declare global {
   interface Window { desktop: Desktop }
@@ -79,6 +79,18 @@ export interface Topic { name: string; questions: string[] }
 export interface Starters { topics: Topic[]; /** The AI suggested some of them, earlier. */ fromAi: boolean }
 export interface HistoryEntry { id: number; question: string | null; sql: string; /** ok, failed; for changes: changed, undone, unknown */ status: string; rowCount: number | null; elapsedMs: number | null; createdAt: string; database: string; schema: string }
 export interface SavedQuery { id: string; name: string; sql: string; updatedAt: string; database: string; schema: string }
+
+/** An answer that was voted down, failed, or needed several corrections. */
+export interface Attention {
+  chat: string; id: string; source: string; others: string[]; question: string; sql: string | null; status: "ok" | "failed"; repairs: number; error: string | null;
+  model: string | null; vote: Vote["value"] | null; reason: Vote["reason"] | null; note: string | null; at: string;
+}
+export interface Sample { sql: string; columns: string[]; rows: Cell[][]; /** There may be more than `rows` holds. */ rowCount: number }
+/** skipped: the results say nothing, for example because there are none. The AI was not asked then. */
+export interface VerifiedTest { status: "passed" | "different" | "failed" | "skipped"; message: string; expected: Sample | null; actual: Sample | null; model: string | null; at: string }
+export interface VerifiedQuestion { question: string; sql: string; test: VerifiedTest | null }
+/** answers, votes and good: of the last 30 days */
+export interface QualityPage { answers: number; votes: number; good: number; attention: Attention[]; verified: { source: string; questions: VerifiedQuestion[] }[] }
 
 export interface Problem { code: string; message: string; hint: string | null }
 
@@ -180,7 +192,15 @@ export const api = {
   suggestions: (id: string) => call<Starters>("GET", `${ds(id)}/suggestions`),
   /** Asks the AI for them. The engine keeps them. */
   suggest: (id: string, runId: string) => call<Starters>("POST", `${ds(id)}/suggestions`, { runId }),
-  verify: (id: string, question: string, sql: string) => call<void>("POST", `${ds(id)}/verified`, { question, sql }),
+  quality: (source = "") => call<QualityPage>("GET", `/quality?${new URLSearchParams({ source })}`),
+  resolveAnswer: (chat: string, id: string, resolved: boolean) => call<void>("POST", "/quality/resolved", { chat, id, resolved }),
+  verify: (id: string, question: string, sql: string, replaces = "") => call<void>("POST", `${ds(id)}/verified`, { question, sql, replaces }),
+  removeVerified: (id: string, question: string) => call<void>("DELETE", `${ds(id)}/verified`, { question }),
+  /** The first rows of a query, before it is saved. Read-only. */
+  previewVerified: (id: string, sql: string, runId: string) => call<Rows>("POST", `${ds(id)}/verified/preview`, { sql, runId }),
+  /** Asks the AI. */
+  testVerified: (id: string, question: string, runId: string) => call<VerifiedTest>("POST", `${ds(id)}/verified/test`, { question, runId }),
+  addHint: (id: string, text: string) => call<void>("POST", `${ds(id)}/hints`, { text }),
   cancel: (runId: string) => call<void>("POST", `/cancel/${runId}`),
 
   chats: (q = "") => call<Chat[]>("GET", `/conversations?q=${encodeURIComponent(q)}`),

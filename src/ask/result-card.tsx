@@ -1,16 +1,16 @@
-import { BadgeCheck, CornerDownRight, FileCode2, RotateCcw, TriangleAlert } from "lucide-react";
-import { useState } from "react";
-import { api, type Datasource } from "@/lib/api";
+import { CornerDownRight, FileCode2, RotateCcw, TriangleAlert } from "lucide-react";
+import type { Datasource } from "@/lib/api";
 import { compact } from "@/lib/nlsql/chart";
 import { columnKinds, cutNote, formatCell } from "@/lib/nlsql/format";
-import type { Cell, Result, SendTo } from "@/lib/nlsql/types";
-import { openInEditor, toast, toastError } from "@/lib/state";
+import type { Cell, Result, SendTo, Vote } from "@/lib/nlsql/types";
+import { openInEditor } from "@/lib/state";
 import { Button, ErrorNote, IconButton } from "@/ui/primitives";
 import { TerminalButton } from "@/ui/terminal-button";
 import { ChooseModel, ConfirmMatch, HowAnswered } from "./across";
 import { ChartView, title } from "./chart-view";
 import { breakSql, CopyButton, SqlDetails } from "./sql";
 import { Steps } from "./steps";
+import { AfterVote, Thumbs } from "./vote";
 
 /** **bold** only: that is all the answers use. */
 const Rich = ({ text }: { text: string }) => text.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
@@ -54,11 +54,10 @@ function Figures({ columns, row, currency }: { columns: string[]; row: Cell[]; c
   );
 }
 
-export function ResultCard({ r, question, source, several, chat, busy, onAsk, onRetry }: {
-  r: Result; question: string; source?: Datasource; /** The question is about more than one. */ several?: boolean; chat?: string; busy: boolean; onAsk: (q: string) => void; onRetry: (sendTo?: SendTo) => void;
+export function ResultCard({ r, question, source, several, chat, id, vote, onVote, busy, onAsk, onRetry }: {
+  r: Result; question: string; source?: Datasource; /** The question is about more than one. */ several?: boolean; chat: string; id: string; vote?: Vote; onVote: (v?: Vote) => void; busy: boolean; onAsk: (q: string) => void; onRetry: (sendTo?: SendTo) => void;
 }) {
   const columns = r.columns ?? [], rows = r.rows ?? [];
-  const [marked, setMarked] = useState(false);
   const steps = !!r.steps?.length && <Steps steps={r.steps} answerSql={r.sql} />;
   const currency = r.sources ? r.currency ?? "" : source?.currency;
   const can = source && !busy;
@@ -113,11 +112,9 @@ export function ResultCard({ r, question, source, several, chat, busy, onAsk, on
           <span className="mr-2 tabular-nums">{n}{r.truncated ? "+" : ""} {rows.length === 1 ? "row" : "rows"}{r.elapsedMs !== undefined && `, ${(r.elapsedMs / 1000).toFixed(1)} s`}{fixes > 0 && `, corrected its own query ${fixes === 1 ? "once" : `${fixes} times`}`}</span>
           <CopyButton text={[r.answer ?? r.explanation, r.truncated && cutNote(rows.length)].filter(Boolean).join("\n")} label="Copy the answer" />
           {can && <IconButton label="Ask again" icon={RotateCcw} onClick={() => onRetry()} />}
-          {can && r.sql && !r.sources && (
-            <IconButton label={marked ? "Marked as correct" : "Mark as correct, so similar questions follow this query"} icon={BadgeCheck} active={marked} disabled={marked}
-              onClick={() => api.verify(source.id, question, r.sql!).then(() => { setMarked(true); toast("Marked as correct"); }, toastError)} />
-          )}
+          <Thumbs vote={vote} onVote={onVote} />
         </div>
+        {vote && <AfterVote key={vote.value} vote={vote} onVote={onVote} question={question} sql={r.sql} source={can && r.sql && !r.sources ? source.id : undefined} chat={chat} id={id} />}
       </div>
       {can && !!r.followUps?.length && (
         <ul aria-label="Follow-up questions" className="border-t pt-3">

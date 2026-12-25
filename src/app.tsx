@@ -4,6 +4,7 @@ import { AskScreen } from "./ask/ask-screen";
 import { EditorScreen } from "./editor/editor-screen";
 import { toError, type ApiError } from "./lib/api";
 import { chats, loadAi, loadChats, loadKeys, loadSources, newQuery, sidebar, sources, theme, toastError, view } from "./lib/state";
+import { QualityScreen } from "./quality/quality-screen";
 import { KeysBar } from "./settings/keys";
 import { SettingsScreen } from "./settings/settings-screen";
 import { Sidebar } from "./sidebar";
@@ -29,6 +30,7 @@ function command(name: string) {
   if (name === "ask") view.set({ name: "ask", chat: null });
   if (name === "editor") view.set({ name: "editor" });
   if (name === "sources") view.set({ name: "sources" });
+  if (name === "quality") view.set({ name: "quality" });
   if (name === "add-source") view.set({ name: "sources", add: true });
   if (name === "settings") view.set({ name: "settings" });
   if (name === "sidebar") sidebar.set((s) => !s);
@@ -83,10 +85,11 @@ export function App() {
       <main className="flex min-w-0 flex-1 flex-col border-l bg-bg">
         <KeysBar />
         <div className="relative min-h-0 flex-1">
-          {now.name === "ask" && (welcome ? <Welcome /> : <AskScreen key={now.chat ?? "new"} chat={now.chat} />)}
+          {now.name === "ask" && (welcome ? <Welcome /> : <AskScreen key={now.chat ?? "new"} chat={now.chat} at={now.at} />)}
           {/* Stays loaded: unsaved text, results and running queries survive a look at another screen. */}
           <div className={cx("h-full", now.name !== "editor" && "hidden")}><EditorScreen shown={now.name === "editor"} /></div>
           {now.name === "sources" && <SourcesScreen key={`${now.id}${now.add}`} id={now.id} add={now.add} />}
+          {now.name === "quality" && <QualityScreen tab={now.tab ?? "attention"} />}
           {now.name === "settings" && <SettingsScreen tab={now.tab ?? "ai"} />}
         </div>
         <TerminalPanel />

@@ -37,7 +37,7 @@ def _version(ds: DataSource) -> str:
 
 
 
-def _verified(cat: dict) -> list[dict]:
+def verified_of(cat: dict) -> list[dict]:
     return [v for v in cat.get("verified_queries") or [] if isinstance(v, dict) and v.get("question") and v.get("sql")]
 
 
@@ -45,7 +45,7 @@ def _first_line(e: Exception) -> str:
     return getattr(e, "message", None) or (str(e).strip().splitlines() or [type(e).__name__])[0]
 
 
-def _limits(ds: DataSource) -> tuple[int, int]:
+def limits(ds: DataSource) -> tuple[int, int]:
     """(max rows, timeout in ms) for this source."""
     guard = ds.settings.get("guardrails") or {}
     return (min(int(guard.get("maxRows") or config.SQL_MAX_ROWS), config.SQL_MAX_ROWS),
@@ -190,18 +190,18 @@ class SqlQueryService:
     def query(self, tenant_id: str, ds_id: str, question: str, history: list[dict] | None = None,
               execute: bool = True, summarize: bool = True, user: str | None = None, send_to: dict | None = None) -> dict:
         """Plain-English question -> SQL -> rows -> short answer."""
-        ds, adapter = self._ready(tenant_id, ds_id)
+        ds, adapter = self.ready(tenant_id, ds_id)
         if ask := choose_model(ds, question, send_to):
             return ask
         with self.watch(ds):
             ctx = self.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
-            res = self._answer(tenant_id, ds, adapter, ctx, question, history or [], execute, summarize)
+            res = self.answer(tenant_id, ds, adapter, ctx, question, history or [], execute, summarize)
         if res["status"] == "ok":
             self.answered(ds)
         self.repo.log_query(tenant_id, ds_id, user, question, res.get("sql"), res["status"], res.get("rowCount"), res.get("elapsedMs"))
         return res
 
-    def _ready(self, tenant_id: str, ds_id: str) -> tuple[DataSource, DatabaseAdapter]:
+    def ready(self, tenant_id: str, ds_id: str) -> tuple[DataSource, DatabaseAdapter]:
         """The source and its adapter, if questions can be asked on it."""
         ds = self.get_database(tenant_id, ds_id)
         if ds.status in ("Paused", "Draft"):
@@ -232,7 +232,7 @@ class SqlQueryService:
         some made here from the names of the tables and columns."""
         ds = self.get_database(tenant_id, ds_id)
         cat = catalog.parse(ds.semantic_yaml) if ds.semantic_yaml else {}
-        verified = [v["question"] for v in _verified(cat)]
+        verified = [v["question"] for v in verified_of(cat)]
         topics = [{"name": "Verified", "questions": verified[:4]}] if verified else []
         kept = datasource_repo.suggestions(ds_id, _version(ds))
         return {"topics": topics + (kept or catalog.starters(cat)), "fromAi": bool(kept)}
@@ -249,19 +249,20 @@ class SqlQueryService:
 
     # ── pipeline ──────────────────────────────────────────────────────────
 
-    def _answer(self, tenant_id: str, ds: DataSource, adapter: DatabaseAdapter, ctx: SemanticContext,
-                question: str, history: list[dict], execute: bool, summarize: bool) -> dict:
+    def answer(self, tenant_id: str, ds: DataSource, adapter: DatabaseAdapter, ctx: SemanticContext,
+               question: str, history: list[dict], execute: bool, summarize: bool, fresh: bool = False) -> dict:
+        """fresh: ask the AI, also when it answered this before."""
         t0 = time.perf_counter()
-        max_rows, timeout_ms = _limits(ds)
+        max_rows, timeout_ms = limits(ds)
         messages = self.generator.start(ctx, adapter.dialect_name, ds.instructions, question, may_send(ctx, history))
         key = self.generator.cache_key(tenant_id, ds.id, messages, llm_config_id(ds.settings))
-        result: dict = {"question": question, "status": "failed", "attempts": []}
+        result: dict = {"question": question, "status": "failed", "attempts": [], "model": llm_config_id(ds.settings)}
 
         for attempt in range(1, config.SQL_MAX_ATTEMPTS + 1):
             step: dict = {"attempt": attempt}
             raw = ""
             try:
-                hit = self.generator.cached(key) if attempt == 1 else None
+                hit = self.generator.cached(key) if attempt == 1 and not fresh else None
                 raw, out = hit or self.generator.ask(tenant_id, messages, llm_config_id(ds.settings))
                 if out.get("clarification"):
                     result.update(status="clarification_needed", clarification=out["clarification"])

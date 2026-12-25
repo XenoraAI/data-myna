@@ -13,7 +13,7 @@ from domain.ports import DatabaseAdapter
 from files import store
 from llm.client import LlmClient
 from llm.consent import own_model
-from repository import datasource_repo
+from repository import datasource_repo, quality_repo
 from security import crypto, statements
 from semantic import catalog
 from semantic.enricher import SemanticEnricher
@@ -301,11 +301,28 @@ class DatasourceService:
                 return {**to_api(self._row(tenant_id, ds_id), detail=True), "described": added, "complete": not catalog.undescribed(cat)}
         raise ConnectorError("CONFLICT", "The business context keeps changing. Try again.")
 
-    def add_verified(self, tenant_id: str, ds_id: str, question: str, sql: str) -> None:
+    def add_verified(self, tenant_id: str, ds_id: str, question: str, sql: str, replaces: str = "") -> None:
         """Add a known-correct question/SQL pair to the semantic layer. The SQL must pass the guard and run."""
-        row = self._row(tenant_id, ds_id)
         self.queries.validate(tenant_id, ds_id, sql, execute=True)
-        text = catalog.add_verified(row["semantic_yaml"], question, sql)
+        self._change_context(tenant_id, ds_id, lambda text: catalog.add_verified(text, question, sql, replaces))
+        if replaces and not catalog.same_question(replaces, question):
+            quality_repo.forget_test(ds_id, catalog.same(replaces))
+
+    def remove_verified(self, tenant_id: str, ds_id: str, question: str) -> None:
+        def without(text: str) -> str:
+            if (new := catalog.remove_verified(text, question)) == text:
+                raise NotFound("Verified question")
+            return new
+
+        self._change_context(tenant_id, ds_id, without)
+        quality_repo.forget_test(ds_id, catalog.same(question))
+
+    def add_hint(self, tenant_id: str, ds_id: str, hint: str) -> None:
+        self._change_context(tenant_id, ds_id, lambda text: catalog.add_rule(text, hint))
+
+    def _change_context(self, tenant_id: str, ds_id: str, change) -> None:
+        row = self._row(tenant_id, ds_id)
+        text = change(row["semantic_yaml"])
         adapter = self.resolve(tenant_id, row["connector"], row["config"], ds_id)
         checked = self._checked(text, adapter, live_schema(adapter, f"{tenant_id}:{ds_id}"))
         if not self.repo.replace_yaml(tenant_id, ds_id, row["semantic_yaml"], text, checked["stats"]):

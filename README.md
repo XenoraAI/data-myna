@@ -24,6 +24,7 @@ DataMyna is a free, open-source desktop app for macOS, Windows and Linux.
 
 - **Ask.** Type a question and get an answer, a chart, a table and the SQL behind it. *Investigate* runs several queries, for questions about causes, comparisons and predictions.
 - **Several sources in one question.** Ask about two or three together, such as SQL Server and an Excel file. The rows are matched on your computer.
+- **Quality.** Vote on answers, see which ones need attention, and correct them. Keep verified questions that similar questions follow, and test whether the AI still answers them right.
 - **SQL Editor.** Every database and schema your login can open, with saved queries, history, query plans and export. AI can write or fix a query; you press Run.
 - **Change data yourself.** Add, edit and delete rows in the SQL Editor, and confirm every change first. This also works for loaded Excel, CSV and JSON files: the changes go to DataMyna's copy, never to the file. Turn on *Read-only* for a database that must not change. The AI can only read, always.
 - **Terminal.** Your own shell in a panel at the bottom of the window.
@@ -86,7 +87,7 @@ Build on the system you build for: macOS makes a `.dmg` and `.zip`, Windows an `
 
 ## Your data
 
-- Chats, connections, saved queries and loaded files are stored only on your computer, in the folder shown in Settings.
+- Chats, votes, connections, saved queries and loaded files are stored only on your computer, in the folder shown in Settings.
 - API keys and database passwords are encrypted. The encryption key is kept in the system's keychain (macOS Keychain, Windows DPAPI, or the Linux keyring; without a Linux keyring the app says so in Settings).
 - AI only ever reads. Every query passes a read-only check and runs in a read-only transaction where the database has one. A database login that can only read is still the best protection.
 - Your AI provider receives your questions, the names and descriptions of your tables and columns, some sample values, and the first rows of a result. It gets nothing until you ask. With an AI server on your own computer nothing leaves it. The guide lists [what is sent when](docs/guide.html#privacy).

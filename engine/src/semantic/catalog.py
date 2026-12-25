@@ -208,12 +208,12 @@ def starters(cat: dict) -> list[dict]:
     return sorted(topics, key=lambda t: -len(t["questions"]))[:4]
 
 
-def _same(question) -> str:
+def same(question) -> str:
     return " ".join(str(question).casefold().split())
 
 
 def same_question(a, b) -> bool:
-    return _same(a) == _same(b)
+    return same(a) == same(b)
 
 
 def relevant_verified(cat: dict, question: str, n: int = 6) -> list[dict]:
@@ -245,39 +245,57 @@ def _content_end(node, text: str) -> int:
     return len(text) if nl < 0 else nl
 
 
-def add_verified(text: str, question: str, sql: str) -> str:
+def add_verified(text: str, question: str, sql: str, replaces: str = "") -> str:
     """The same YAML text, comments included, with this pair in verified_queries.
-    The same question again replaces its entry."""
-    old = parse(text)
+    The same question again replaces its entry, and so does `replaces`, the question before an edit."""
     new = {"question": " ".join(question.split()), "sql": "\n".join(line.rstrip() for line in sql.strip().splitlines())}
-    kept = [v for v in old.get("verified_queries") or [] if not (isinstance(v, dict) and _same(v.get("question")) == _same(question))]
+    return _changed(text, "verified_queries", lambda v: isinstance(v, dict) and same(v.get("question")) in (same(question), same(replaces or question)), [new])
 
-    def block(items: list[dict], indent: int = 0) -> str:
+
+def remove_verified(text: str, question: str) -> str:
+    return _changed(text, "verified_queries", lambda v: isinstance(v, dict) and same_question(v.get("question"), question), [])
+
+
+def add_rule(text: str, rule: str) -> str:
+    rule = " ".join(rule.split())
+    return _changed(text, "rules", lambda v: v == rule, [rule])
+
+
+def _changed(text: str, key: str, drop, new: list) -> str:
+    """The same YAML text with the list under `key` changed: without the items that `drop` names, and with the new ones."""
+    old = parse(text)
+    items = old.get(key) or []
+    kept = [v for v in items if not drop(v)]
+    if not new and len(kept) == len(items):
+        return text
+
+    def block(items: list, indent: int = 0) -> str:
         out = yaml.dump(items, Dumper=_BlockDumper, sort_keys=False, allow_unicode=True, width=10**9, default_flow_style=False)
         return "\n".join(" " * indent + line if line else line for line in out.rstrip("\n").split("\n"))
 
-    node = next((v for k, v in yaml.compose(text, Loader=yaml.SafeLoader).value if k.value == "verified_queries"), None)
+    node = next((v for k, v in yaml.compose(text, Loader=yaml.SafeLoader).value if k.value == key), None)
     if node is None:
-        out = f"{text.rstrip()}\nverified_queries:\n{block([new])}\n"
+        out = f"{text.rstrip()}\n{key}:\n{block(new)}\n"
     elif isinstance(node, yaml.SequenceNode) and not node.flow_style:
         indent = node.start_mark.column
-        out = text
         end = _content_end(node, text)
-        out = f"{text[:end]}\n{block([new], indent)}{text[end:]}"
-        for item, v in reversed(list(zip(node.value, old["verified_queries"]))):  # last first, so earlier positions hold
+        out = f"{text[:end]}\n{block(new, indent)}{text[end:]}" if new else text
+        for item, v in reversed(list(zip(node.value, items))):  # last first, so earlier positions hold
             if v not in kept:
                 out = out[:text.rfind("\n", 0, item.start_mark.index) + 1] + out[_content_end(item, text) + 1:]
     else:  # [] or [{...}] or nothing after the key: written again as a block, a comment on that line stays there
         end = node.end_mark.index
         nl = text.find("\n", end)
         nl = len(text) if nl < 0 else nl
-        out = f"{text[:node.start_mark.index].rstrip()}{text[end:nl].rstrip()}\n{block([*kept, new])}{text[nl:]}"
+        start, rest = text[:node.start_mark.index].rstrip(), text[end:nl].rstrip()
+        out = f"{start}{rest}\n{block([*kept, *new])}{text[nl:]}" if kept or new else f"{start} []{rest}{text[nl:]}"
     try:
-        ok = parse(out) == {**old, "verified_queries": [*kept, new]}
+        now = parse(out)
+        ok = {**now, key: now.get(key) or []} == {**old, key: [*kept, *new]}
     except ValueError:
         ok = False
     if not ok:  # unusual YAML (anchors, odd layout): never save a guess
-        raise ValueError("Could not add this question automatically. Add it under verified_queries in the semantic layer.")
+        raise ValueError(f"This could not be changed automatically. Change it under {key} on the Business context tab.")
     return out
 
 

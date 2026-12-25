@@ -30,7 +30,7 @@ from repository import db, match_repo
 from security import sql_guard
 from security.personal import CLEAN, MASK, Checked, Personal, level
 from semantic import catalog
-from service.sql_query_service import SqlQueryService, _limits, checked, may_send, run_capped, told
+from service.sql_query_service import SqlQueryService, checked, limits, may_send, run_capped, told
 
 logger = get_logger(__name__)
 MAX_CHARS = 200_000_000  # ponytail: measured after a source was read; count while reading if someone runs out of memory
@@ -103,7 +103,7 @@ class CrossService:
 
     def _source(self, tenant_id: str, ds_id: str, taken: set[str]) -> Source:
         try:
-            ds, adapter = self.queries._ready(tenant_id, ds_id)
+            ds, adapter = self.queries.ready(tenant_id, ds_id)
         except NotFound as e:
             raise ConnectorError("SOURCE_GONE", "One of these data sources was removed.", "Start a new question.") from e
         with _naming(ds), self.queries.watch(ds):
@@ -132,7 +132,7 @@ class CrossService:
             history = may_send(s.ctx, history)
         messages = self._start(sources, known, question, history)
         fetched: dict[tuple[str, str], dict] = {}  # a repaired plan does not read the same rows again
-        result: dict = {"question": question, "status": "failed", "attempts": []}
+        result: dict = {"question": question, "status": "failed", "attempts": [], "model": model}
         advised = False
         for attempt in range(1, config.SQL_MAX_ATTEMPTS + 1):
             step: dict = {"attempt": attempt}
@@ -224,7 +224,7 @@ class CrossService:
             if res is None:
                 cancel.check()
                 with _naming(s.ds), self.queries.watch(s.ds):
-                    res = fetched[s.ds.id, sql] = s.adapter.run_readonly(query.run, self._cap(s), _limits(s.ds)[1])
+                    res = fetched[s.ds.id, sql] = s.adapter.run_readonly(query.run, self._cap(s), limits(s.ds)[1])
                     res["personal"] = {c.lower() for c, bad in zip(res["columns"], query.flags(res["columns"])) if bad}
                 self.queries.answered(s.ds)
             size += sum(len(v) if isinstance(v, str) else 8 for r in res["rows"] for v in r)

@@ -1,6 +1,6 @@
 // Open chats live here, not in the screen: an answer keeps coming while another chat or screen is shown.
 import { api, ask, toError, uid, type Turn } from "./api";
-import type { Message, Result, SendTo } from "./nlsql/types";
+import type { Message, Result, SendTo, Vote } from "./nlsql/types";
 import { loadChats, loadSources, toastError } from "./state";
 import { createStore } from "./store";
 
@@ -78,6 +78,11 @@ export async function askIn(id: string, source: string, question: string, agent:
   patch(id, () => ({ runId: undefined }));
   await save(id);
   void loadSources().catch(() => {}); // the source may have lost or regained its connection
+}
+
+export function voteOn(id: string, answer: string, vote?: Vote) {
+  patch(id, (c) => ({ messages: c.messages.map((m) => (m.id === answer && "result" in m ? { ...m, vote } : m)) }));
+  void save(id);
 }
 
 /** Shown as stopped at once. The engine ends the AI request and the query meanwhile, and what it still sends is not used. */

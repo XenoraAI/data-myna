@@ -52,15 +52,18 @@ def _open() -> sqlite3.Connection:
     return conn
 
 
-# Where a query in the history or a saved query runs, if not in the source's own place, and columns that match between
-# sources. Tables on the side, not a
-# migration: an older version of the app does not see them, and can still open the data.
+# Where a query in the history or a saved query runs, if not in the source's own place, columns that match between
+# sources, and what the Quality page lists. Tables on the side, not a migration: an older version of the app does not
+# see them, and can still open the data.
 _SIDE = """
 create table if not exists query_place (query_id integer primary key, database text not null, schema text not null);
 create table if not exists saved_place (query_id text primary key, database text not null, schema text not null);
 create table if not exists source_match (left_source text not null, left_column text not null, right_source text not null,
   right_column text not null, primary key (left_source, left_column, right_source, right_column));
-create table if not exists suggestion (datasource_id text primary key, version text not null, topics text not null);"""
+create table if not exists suggestion (datasource_id text primary key, version text not null, topics text not null);
+create table if not exists answer (chat text not null, id text not null, others text not null, question text not null, sql text, status text not null,
+  repairs integer not null, error text, model text, vote integer, reason text, note text, created_at text not null, resolved_at text, primary key (chat, id));
+create table if not exists verified_test (source text not null, question text not null, sql text not null, result text not null, primary key (source, question));"""
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
