@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 // @ts-expect-error: a plain script without types
 import { ciPassed, commands, decide } from "../scripts/may-release.mjs";
+// @ts-expect-error: a plain script without types
+import { systems } from "../scripts/systems.mjs";
 
 const merge = { version: "1.2.0", event: "push", refType: "branch", refName: "main", release: false, tagExists: false, existing: null };
 const hand = { ...merge, event: "workflow_dispatch", release: true };
@@ -47,4 +50,20 @@ test("a published release keeps its files", () => {
   assert.deepEqual(commands({ ...about, existing: draft }), [["upload", "v1.2.0", ...about.files, "--clobber"], ["edit", "v1.2.0", "--target", "abc"]]);
   assert.deepEqual(commands({ ...about, existing: published }), [["upload", "v1.2.0", "installers/b.exe"]]);
   assert.deepEqual(commands({ ...about, existing: { isDraft: false, files: ["a.deb", "b.exe"] } }), []);
+});
+
+test("the version is the same in the lock file, the changelog and the release notes", () => {
+  const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8"), { version } = JSON.parse(read("package.json"));
+  const lock = JSON.parse(read("package-lock.json"));
+  assert.deepEqual([lock.version, lock.packages[""].version], [version, version]);
+  assert.match(read("CHANGELOG.md"), new RegExp(`^## ${version.replaceAll(".", "\\.")}\\b`, "m"));
+  assert.ok(read(".github/release-notes.md").includes(version));
+});
+
+test("a pull request builds on Linux and Windows, on a Mac for changes in packaging, and never waits for Apple silicon", () => {
+  const names = (event: string, ...files: string[]) => systems(event, files).map((s: { name: string }) => s.name).join(" ");
+  assert.equal(names("push"), "linux-x64 windows-x64 macos-x64 macos-arm64");
+  assert.equal(names("pull_request", "src/app.tsx", "docs/package.json", ""), "linux-x64 windows-x64");
+  for (const f of ["package-lock.json", "engine/requirements.txt", "engine/engine.spec", "electron/main.ts", "scripts/engine.mjs", ".github/workflows/ci.yml"])
+    assert.equal(names("pull_request", f), "linux-x64 windows-x64 macos-x64", f);
 });

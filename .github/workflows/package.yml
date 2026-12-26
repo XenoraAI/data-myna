@@ -1,7 +1,7 @@
 name: Installers
 
 # Builds the installers on each system, keeps them with the run, and walks through the packaged app. It publishes nothing.
-# It is a part of release.yml, which runs on each push to main, so a problem shows before a release.
+# It is a part of release.yml, which runs on each push to main, and of ci.yml, so that a problem shows before the merge.
 
 on:
   workflow_call:
@@ -10,16 +10,24 @@ permissions:
   contents: read
 
 jobs:
+  systems:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      systems: ${{ steps.systems.outputs.systems }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 2 }
+      - id: systems
+        run: node scripts/systems.mjs >> "$GITHUB_OUTPUT"
+
   # Each installer is built on its own system: PyInstaller cannot build the engine for another one.
   package:
+    needs: systems
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: macos-arm64, os: macos-latest, app: release/mac-arm64/DataMyna.app/Contents/MacOS/DataMyna }
-          - { name: macos-x64, os: macos-26-intel, app: release/mac/DataMyna.app/Contents/MacOS/DataMyna }
-          - { name: windows-x64, os: windows-latest, app: release/win-unpacked/DataMyna.exe }
-          - { name: linux-x64, os: ubuntu-22.04, app: release/linux-unpacked/datamyna, screen: xvfb-run -a }
+        include: ${{ fromJSON(needs.systems.outputs.systems) }} # from scripts/systems.mjs
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

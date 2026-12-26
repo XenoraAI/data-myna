@@ -15,6 +15,7 @@ npm run test:app            # the real app, driven by Playwright; pictures go to
 
 - On Linux without a screen: `xvfb-run -a npm run test:app`.
 - `PG_TEST_URL=postgresql://user@host/db` also runs the tests that need a PostgreSQL server. `MYSQL_TEST_URL`, `MARIADB_TEST_URL`, `MSSQL_TEST_URL` and `MONGO_TEST_URL` do the same for the SQL Editor tests. Use empty throwaway servers and an administrator login: the tests create and drop tables, databases (`dm_own`, `dm_second`, `dm_closed`, `dm_walk_second`) and a login (`dm_login`). The app walk needs at least two tables in the PostgreSQL database.
+- `bash scripts/test-like-ci.sh` runs the engine's tests as the checks of your pull request do: on Linux, with all five kinds of databases. It needs only Docker, and about 5 GB for the images. For a part: `bash scripts/test-like-ci.sh tests/test_terms.py`.
 - `DM_APP=path/to/the/executable npx playwright test` tests a packaged app. Do this after changing `engine/engine.spec` or a Python package: a module can be missing only there.
 - No test calls a real AI provider. `engine/tests/fake_ai.py` stands in, also by hand: run it with `engine/.venv/bin/python engine/tests/fake_ai.py 9999`, then connect `http://127.0.0.1:9999/v1` with the key `test-key` as a custom server.
 
@@ -31,7 +32,7 @@ npm run test:app            # the real app, driven by Playwright; pictures go to
 |---|---|
 | `electron/` | Window, menu, encryption key, starting the engine, the shells of the terminal |
 | `src/` | The interface: `ask/`, `editor/`, `sources/`, `settings/`, `terminal/`; shared parts in `ui/` and `lib/` |
-| `.github/workflows/` | `ci.yml` runs the same checks for every pull request; `release.yml` builds the installers |
+| `.github/workflows/` | `ci.yml` runs the same checks for every pull request, and builds and opens the installers for Linux and Windows; `release.yml` builds all of them after a merge |
 | `src/styles.css` | Every color, size and shadow, for light and dark |
 | `engine/src/adapters/` | One file per kind of database |
 | `engine/src/security/` | The read-only SQL check, what kind of change a statement is, and encryption |

@@ -12,6 +12,12 @@ Pushing a tag such as `v1.0.0` by hand works too; it must match `package.json`, 
 
 The app ID (`appId` in `package.json`) and the app's name (`src/lib/name.ts`) must not change after the first release: the system uses them to find the user's data and key.
 
+## What must pass before a merge
+
+The check **All checks** of a pull request is green when everything in [CI](.github/workflows/ci.yml) is: the tests, the scan for secrets, and the installers for Linux and Windows, built and opened. A pull request that changes packaging also builds the one for a Mac with Intel. Apple silicon is only built after the merge, because GitHub often has no such machine free. To try it before, start **Release** on the branch without the tick.
+
+The repository requires that one check, under **Settings**, **Rules**, **Rulesets**. Do not require the others: some are left out on purpose. A pull request can change its own checks, so read what it changes under `.github/` and `scripts/` before you merge.
+
 ## The website
 
 `docs/` is a small website: plain HTML and CSS, no build step. To see it, open `docs/index.html` in a browser.

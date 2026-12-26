@@ -2,6 +2,7 @@
 Needs throwaway servers, see URLS in test_editor_places.py."""
 import json
 import uuid
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -139,12 +140,13 @@ def test_a_failed_change_loses_nothing(shop):
 
 
 def test_another_address_of_the_same_server(shop):
-    c = connection(shop.kind, "dm_one", shop.mode)
-    c = {**c, "host": "localhost"} if shop.mode == "fields" else {**c, "uri": c["uri"].replace("127.0.0.1", "localhost")}
-    before = shop.now()
-    r = shop.patch(connection=c)  # it could be another server, so everything is read again; nothing is lost
-    assert r.status_code == 200 and r.json()["moved"]["stayed"] == 2 and r.json()["tables"] == before["tables"], r.text
-    assert NOTE in r.json()["semanticYaml"] and "4321" in r.json()["semanticYaml"]
+    c, before = connection(shop.kind, "dm_one", shop.mode), shop.now()
+    own = urlsplit(URLS[shop.kind]).hostname
+    for host in ("127.0.0.1" if own == "localhost" else "localhost", own):  # there and back
+        there = {**c, "host": host} if shop.mode == "fields" else {**c, "uri": c["uri"].replace(f"@{own}", f"@{host}")}
+        r = shop.patch(connection=there)  # it could be another server, so everything is read again; nothing is lost
+        assert r.status_code == 200 and r.json()["moved"]["stayed"] == 2 and r.json()["tables"] == before["tables"], r.text
+        assert NOTE in r.json()["semanticYaml"] and "4321" in r.json()["semanticYaml"]
 
 
 def test_same_database_again(shop):
