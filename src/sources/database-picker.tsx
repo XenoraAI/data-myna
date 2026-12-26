@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { showSystem } from "@/editor/tree";
 import { api, ApiError, type Connection, type Connector, type ServerDatabase } from "@/lib/api";
 import { Button, Checkbox, cx, Dialog, ErrorNote, Field, Input, Spinner, useAction } from "@/ui/primitives";
@@ -52,8 +52,15 @@ export function DatabasePicker({ kind, found, value, whole, onChange }: { kind: 
 }
 
 /** Changes the database of a saved source in the form. Nothing is saved yet. */
-export function ChooseDatabase({ kind, connection: c, source, onChange }: { kind: Connector; connection: Connection; source: string; onChange: (c: Connection) => void }) {
+export function ChooseDatabase({ kind, connection: c, source, onChange }: { kind: Connector; connection: Connection; source?: string; onChange: (c: Connection) => void }) {
   const [open, setOpen] = useState(false);
+  return <>
+    <Button small onClick={() => setOpen(true)}>Choose from the server</Button>
+    {open && <DatabaseDialog kind={kind} connection={c} source={source} onChange={onChange} onClose={() => setOpen(false)} />}
+  </>;
+}
+
+export function DatabaseDialog({ kind, connection: c, source, onChange, onClose }: { kind: Connector; connection: Connection; source?: string; onChange: (c: Connection) => void; onClose: () => void }) {
   const [found, setFound] = useState<ServerDatabase[] | null>();
   const now = { database: c.mode === "uri" ? c.chosenDatabase : c.database, defaultSchema: c.defaultSchema };
   const [value, setValue] = useState<Choice>(now);
@@ -61,14 +68,14 @@ export function ChooseDatabase({ kind, connection: c, source, onChange }: { kind
   // MongoDB works without a name. The app does not see what a saved connection string names, so it does not promise more.
   const whole = kind !== "mongodb" ? undefined : c.mode === "uri" ? { label: "As the connection string says", note: "Every database that this user may read, unless the string names one." }
     : { label: "All databases", note: "Every database that this user may read." };
-  const start = () => { setOpen(true); setValue(now); setFound(undefined); void run(async () => setFound(await listDatabases(kind, c, source))); };
-  return <>
-    <Button small onClick={start}>Choose from the server</Button>
-    <Dialog open={open} onClose={() => setOpen(false)} title="Choose a database" footer={<>
-      <Button onClick={() => setOpen(false)}>Cancel</Button>
-      <Button variant="primary" disabled={found === undefined || (!value.database.trim() && !(whole && found))} onClick={() => { onChange({ ...inDatabase(c, value.database), defaultSchema: value.defaultSchema }); setOpen(false); }}>Choose</Button>
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void run(async () => setFound(await listDatabases(kind, c, source))); }, []);
+  return (
+    <Dialog open onClose={onClose} title="Choose a database" footer={<>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" disabled={found === undefined || (!value.database.trim() && !(whole && found))} onClick={() => { onChange({ ...inDatabase(c, value.database), defaultSchema: value.defaultSchema }); onClose(); }}>Choose</Button>
     </>}>
       {error ? <ErrorNote error={error} /> : found === undefined ? <Spinner label="Reading the databases" /> : <DatabasePicker kind={kind} found={found} value={value} whole={whole} onChange={setValue} />}
     </Dialog>
-  </>;
+  );
 }

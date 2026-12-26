@@ -180,8 +180,25 @@ class MongoAdapter(DatabaseAdapter):
         if self.database:
             return self.database
         if self.cfg.mode == "uri" and self.cfg.uri:
-            return self.cfg.chosen_database or self.cfg.database or urlparse(self.cfg.uri).path.lstrip("/")
+            named = self.cfg.chosen_database or self.cfg.database or urlparse(self.cfg.uri).path.lstrip("/")
+            return "" if self._admin_signs_in() else named
         return self.cfg.database
+
+    def _admin_signs_in(self) -> bool:
+        c = self.cfg
+        return c.admin_signs_in and not c.chosen_database and not c.database and urlparse(c.uri).path == "/admin"
+
+    def _own_names(self, client) -> list[str]:
+        """Every database to read when none is named, without MongoDB's own. With "/admin" in the string, collections
+        that somebody made there count too."""
+        names = self._names(client) - {*SYSTEM}
+        if self._admin_signs_in():
+            try:
+                if any(not n.startswith("system.") for n in client.admin.list_collection_names(authorizedCollections=True)):
+                    names.add("admin")
+            except OperationFailure as e:
+                self._skipped("admin", e)
+        return sorted(names)
 
     def place(self) -> str:
         c = self.cfg
@@ -338,7 +355,7 @@ class MongoAdapter(DatabaseAdapter):
                         whole = not self.default_schema()  # no name: every database that this login may read
                         db = client.admin if whole else client[self._db_name(client)]
                         db.command("ping")
-                        own = sorted(self._names(client) - {*SYSTEM}) if whole else []
+                        own = self._own_names(client) if whole else []
                         result.needsDatabase = whole and not own
                     except OperationFailure as e:
                         err = self._auth_error(e)
@@ -390,7 +407,7 @@ class MongoAdapter(DatabaseAdapter):
         """With many collections only their names: see read_fields()."""
         with self._client() as client:
             whole = not self.default_schema()
-            names = sorted(self._names(client) - {*SYSTEM}) if whole else [self._db_name(client)]
+            names = self._own_names(client) if whole else [self._db_name(client)]
             if not names:
                 raise ConnectorError("DB_MISSING", "This login may not list the databases.", "Enter the database name.")
             failed: list[Exception] = []

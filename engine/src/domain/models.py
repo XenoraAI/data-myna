@@ -33,6 +33,9 @@ class ConnectionConfig(BaseModel):
     # MongoDB
     srv: bool = False
     auth_source: str = "admin"
+    # A connection string that ends in "/admin" says where to sign in, not which data to use. False only for a source that
+    # was saved before this was so: it changes when its connection is saved or its collections are refreshed.
+    admin_signs_in: bool = False
     replica_set: str = ""
     read_preference: str = "secondaryPreferred"
     sample_size: int = 1000

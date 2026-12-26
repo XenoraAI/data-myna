@@ -20,7 +20,8 @@ class ConnBody(BaseModel):
 
 class CreateBody(ConnBody):
     name: str
-    tables: list[str] = Field(min_length=1, max_length=500)
+    tables: list[str] = Field(default=[], max_length=500)  # none: they are selected afterwards, and questions wait until then
+    readOnly: bool = False  # for the SQL Editor
     enrich: bool = False  # let the AI describe the tables
     settings: dict[str, Any] = {}
 
@@ -71,17 +72,17 @@ class LoseBody(BaseModel):
 
 @router.post("/connections/test")
 async def test_connection(b: ConnBody):
-    return await run(lambda: sources.test(sources.resolve(TENANT, b.connector, b.connection, b.datasourceId)))
+    return await run(lambda: sources.test(sources.typed(TENANT, b.connector, b.connection, b.datasourceId)))
 
 
 @router.post("/connections/databases")
 async def list_databases(b: ConnBody):
-    return await run(lambda: sources.databases(sources.resolve(TENANT, b.connector, b.connection, b.datasourceId)))
+    return await run(lambda: sources.databases(sources.typed(TENANT, b.connector, b.connection, b.datasourceId)))
 
 
 @router.post("/connections/schema")
 async def read_schema(b: ConnBody):
-    return await run(lambda: sources.read_schema(sources.resolve(TENANT, b.connector, b.connection, b.datasourceId)))
+    return await run(lambda: sources.read_schema(sources.typed(TENANT, b.connector, b.connection, b.datasourceId)))
 
 
 @router.post("/files/preview")

@@ -1,29 +1,29 @@
 import { APP_NAME } from "@/lib/name";
 import { ArrowLeft, ChevronDown, FileSpreadsheet, MoreHorizontal, Pencil, RefreshCw, Undo2, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, toError, type ApiError, type Connection, type DatasourceDetail, type FilePreview, type Moved, type TestResult } from "@/lib/api";
+import { api, toError, type ApiError, type Connection, type DatasourceDetail, type FilePreview, type Moved } from "@/lib/api";
 import { CURRENCIES } from "@/lib/nlsql/format";
 import { cannotChange, isReadOnly, TurnOffReadOnly } from "@/editor/confirm-changes";
-import { ai, goneName, ifSaved, keys, leaveNow, leaving, loadSources, modelGone, setUnsaved, toast, toastError, view } from "@/lib/state";
+import { ai, currentSource, goneName, ifSaved, keys, leaveNow, loadSources, modelGone, newQuery, setUnsaved, toast, toastError, view } from "@/lib/state";
 import { Page } from "@/ui/header";
 import { Button, Checkbox, Confirm, cx, Dialog, ErrorNote, Field, IconButton, Input, Menu, Select, Spinner, StatusDot, useAction } from "@/ui/primitives";
-import { ConnectionForm, TestSteps, userMissing } from "./connection-form";
+import { ConnectionStep } from "./connection-form";
 import { FilePicker, filesReady, toItems } from "./file-picker";
 import { forgetJob, jobs } from "./describing";
 import { emptyConnection, kindName } from "./kinds";
 import { openings } from "./openings";
-import { nounOf } from "./table-picker";
-import { newsLines, TablesAndContext, type News, type Part } from "./tables-and-context";
+import { Leaving, placesOf, ReadOnlyBox, Steps, type Place } from "./steps";
+import { nounOf, purpose } from "./table-picker";
+import { newsLines, TablesAndContext, type News, type Part, type Saver } from "./tables-and-context";
 
-type Tabs = "data" | "connection" | "answers";
 interface Props { s: DatasourceDetail; done: (s: DatasourceDetail, text?: string) => void; describing: boolean }
 
 const saved = (s: DatasourceDetail, text: string) => (s.enrichError ? `${text}, but the AI descriptions failed: ${s.enrichError}` : text);
 
 /** What belongs to loaded files, above the list of their tables. */
-function Files({ s, done, describing }: Props) {
+function Files({ s, done, describing, first = false }: Props & { /** Open at once. */ first?: boolean }) {
   const [items, setItems] = useState<FilePreview[]>([]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(first);
   const [removing, setRemoving] = useState<string>();
   const { busy, error, run } = useAction();
   const hasAi = !!ai.use()?.defaultModel;
@@ -57,7 +57,7 @@ function Files({ s, done, describing }: Props) {
             {error && <ErrorNote error={error} />}
             {!!items.length && <Button variant="primary" busy={busy} disabled={!filesReady(items) || describing} onClick={() => ifSaved(() => void run(() => load(async (lose) => { const n = await api.updateFiles(s.id, { items: toItems(items), enrich: hasAi, lose }); setItems([]); done(n, saved(n, "Files added")); })))}>Load {items.length} {items.length === 1 ? "table" : "tables"}</Button>}
           </section>
-          <ReadOnly s={s} done={done} />
+          <section className="space-y-3 border-t pt-5"><h2 className="font-medium">SQL Editor</h2><ReadOnly s={s} done={done} /></section>
         </div>}
       </div>
       {s.canUndoLoad && <div className="flex items-center gap-3 rounded-xl border px-3 py-2">
@@ -91,54 +91,37 @@ function useLoading() {
 function ReadOnly({ s, done }: Pick<Props, "s" | "done">) {
   const [turningOff, setTurningOff] = useState<string>();
   const { error, run } = useAction();
-  const files = s.connector === "files";
-  const database = files ? s.name : s.connection.database || s.location, never = cannotChange(s.connector);
-  return (
-    <section className="space-y-3 border-t pt-5">
-      <h2 className="font-medium">SQL Editor</h2>
-      {never ? <p className="text-muted">Read-only. {never}</p> : (
-        <Checkbox checked={isReadOnly(s, "")} onChange={(on) => (on ? void run(async () => done(await api.setReadOnly(s.id, "", true), "Read-only is on")) : setTurningOff(""))}>
-          Read-only
-          <span className="block text-xs text-muted">{files ? "Turn it on to protect these tables. While it is off, you can add, edit and delete data" : "Turn it on for a database that must not change, such as a live one. While it is off, you can add, edit and delete data as far as the login may"}, and you confirm every change first. AI can only read, always.</span>
-        </Checkbox>
-      )}
-      {!never && s.readOnly?.filter(Boolean).map((d) => <Checkbox key={d} checked onChange={() => setTurningOff(d)}>Read-only for {d} too</Checkbox>)}
-      {error && <ErrorNote error={error} />}
-      {turningOff !== undefined && <TurnOffReadOnly source={s} database={turningOff} shown={turningOff || database} onClose={() => setTurningOff(undefined)} onDone={(x) => done(x, "Read-only is off")} />}
-    </section>
-  );
+  const database = s.connector === "files" ? s.name : s.connection.database || s.location;
+  return <>
+    <ReadOnlyBox kind={s.connector} checked={isReadOnly(s, "")} onChange={(on) => (on ? void run(async () => done(await api.setReadOnly(s.id, "", true), "Read-only is on")) : setTurningOff(""))} />
+    {!cannotChange(s.connector) && s.readOnly?.filter(Boolean).map((d) => <Checkbox key={d} checked onChange={() => setTurningOff(d)}>Read-only for {d} too</Checkbox>)}
+    {error && <ErrorNote error={error} />}
+    {turningOff !== undefined && <TurnOffReadOnly source={s} database={turningOff} shown={turningOff || database} onClose={() => setTurningOff(undefined)} onDone={(x) => done(x, "Read-only is off")} />}
+  </>;
 }
 
-function ConnectionTab({ s, done, onMoved }: Props & { onMoved: (m: Moved) => void }) {
+/** `onNext`: while the source is being added, where to go once the connection is saved. */
+function ConnectionTab({ s, done, onMoved, onNext }: Props & { onMoved: (m: Moved) => void; onNext?: () => void }) {
   const [leaving, setLeaving] = useState<ApiError>();
-  const [c, setC] = useState<Connection>(() => ({ ...emptyConnection(s.connector), ...s.connection, password: "", uri: "", clientCert: "" }));
-  const [test, setTest] = useState<TestResult>();
-  const [tried, setTried] = useState(false);
-  const { busy, error, run: act } = useAction();
-  const run = async (fn: () => Promise<unknown>) => { setTried(true); if (!userMissing(s.connector, c)) await act(fn); };
-  const save = async (leave = false) => {
-    setTest(undefined);
+  const blank = (x: DatasourceDetail): Connection => ({ ...emptyConnection(x.connector), ...x.connection, password: "", uri: "", clientCert: "" });
+  const [c, setC] = useState(() => blank(s));
+  const save = async (now: Connection, leave = false) => {
+    if (onNext && JSON.stringify(now) === JSON.stringify(blank(s))) return onNext();
     try {
-      const now = await api.updateSource(s.id, { connection: c, leave });
-      done(now, "Connection saved");
-      if (now.moved) onMoved(now.moved);
+      const next = await api.updateSource(s.id, { connection: now, leave });
+      done(next, "Connection saved");
+      setC(blank(next));
+      if (next.moved) onMoved(next.moved);
+      onNext?.();
     } catch (e) {
       if (toError(e).code !== "LEAVES_TEXT" || leave) throw e;
       setLeaving(toError(e));
     }
   };
-  return (
-    <div className="max-w-[560px] space-y-6"><form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void run(save); }}>
-      <ConnectionForm kind={s.connector} value={c} onChange={setC} saved={s.id} tried={tried} />
-      {test && <TestSteps result={test} />}
-      {error && <ErrorNote error={error} />}
-      <div className="flex gap-2">
-        <Button type="submit" variant="primary" busy={busy}>Save connection</Button>
-        <Button disabled={busy} onClick={() => run(async () => setTest(await api.testConnection(s.connector, c, s.id)))}>Test</Button>
-        {busy && <Spinner label="Connecting and reading the database" />}
-      </div>
-    </form>{leaving && <Confirm title="Change the database?" text={`${leaving.message} ${leaving.hint}`} action="Change the database" onClose={() => setLeaving(undefined)} onConfirm={() => save(true)} />}<ReadOnly s={s} done={done} /></div>
-  );
+  return <>
+    <ConnectionStep kind={s.connector} value={c} onChange={setC} saved={s.id} label={onNext ? "Continue" : "Save connection"} onSubmit={(now) => save(now)}><ReadOnly s={s} done={done} /></ConnectionStep>
+    {leaving && <Confirm title="Change the database?" text={`${leaving.message} ${leaving.hint}`} action="Change the database" onClose={() => setLeaving(undefined)} onConfirm={() => save(c, true)} />}
+  </>;
 }
 
 const EXAMPLES = `Revenue means paid orders only, without cancelled or returned ones.
@@ -147,12 +130,19 @@ An active customer has ordered in the last 90 days.
 Leave out test accounts, whose names start with TEST.
 When I say "store", I mean a row in the branches table.`;
 
-function Answers({ s, done }: Props) {
+function Answers({ s, done, saver }: Props & { saver?: Saver }) {
   const [v, setV] = useState(s.settings);
   const box = useRef<HTMLTextAreaElement>(null);
   const { busy, error, run } = useAction();
   const settings = ai.use();
   const currency = v.currency ?? s.currency;
+  const dirty = JSON.stringify(v) !== JSON.stringify(s.settings), save = async () => done(await api.updateSource(s.id, { settings: v }), "Saved");
+  if (saver) saver.current.answers = async () => { if (dirty) await save(); };
+  useEffect(() => { // in the settings the Save button is right there
+    if (!saver) return;
+    setUnsaved(dirty ? () => setV(s.settings) : null, "answers");
+    return () => setUnsaved(null, "answers");
+  }, [saver, dirty, s.settings]);
   return (
     <div className="max-w-[560px] space-y-5">
       <Field label="Instructions" hint={<>Write one rule per line, in plain words. The AI reads them for every question on this data source. Hints from the Quality page are kept under {s.connector === "mongodb" ? "Collections" : "Tables"} and context, in Measures and rules.
@@ -180,47 +170,106 @@ function Answers({ s, done }: Props) {
         </Select>
       )}</Field>
       {error && <ErrorNote error={error} />}
-      <Button variant="primary" busy={busy} disabled={JSON.stringify(v) === JSON.stringify(s.settings)} onClick={() => run(async () => done(await api.updateSource(s.id, { settings: v }), "Saved"))}>Save</Button>
+      {!saver && <Button variant="primary" busy={busy} disabled={!dirty} onClick={() => run(save)}>Save</Button>}
     </div>
   );
 }
 
 /** What opens first: the connection, or what needs a change. */
-const firstTab = (s: DatasourceDetail): Tabs =>
+const firstTab = (s: DatasourceDetail): Place =>
   s.connector === "files" || !s.tables.length || (s.status === "Needs attention" && !s.locked) ? "data" : "connection";
 /** Where the message of a source that needs attention can be acted on. */
 const firstPart = (s: DatasourceDetail): Part => (s.status === "Needs attention" && /: metric /.test(s.statusMessage ?? "") ? "measures" : "tables");
 
-export function SourceDetail({ id, part }: { id: string; part?: "tables" }) {
+/** `adding`: the steps after the first one, for a source that was just saved. Every step stays there, so that going back keeps what was typed. */
+export function SourceDetail({ id, part, adding = false }: { id: string; part?: "tables"; adding?: boolean }) {
   const off = !!keys.use()?.problem; // the bar at the top says it then
   const [s, setS] = useState<DatasourceDetail>();
   const [missing, setMissing] = useState<ApiError>();
   const job = jobs.use()[id], describing = job?.state === "running";
-  const [tab, setTab] = useState<Tabs | undefined>(job || part ? "data" : undefined); // back to what is going on, or what came of it
+  const [tab, setTab] = useState<Place | undefined>(job || part || adding ? "data" : undefined); // back to what is going on, or what came of it
   const [dialog, setDialog] = useState<"rename" | "delete">();
   const [name, setName] = useState("");
   const { busy, run } = useAction();
   const { load, dialog: losing } = useLoading();
   const [news, setNews] = useState<News>();
   useEffect(() => { api.source(id).then((now) => { setS(now); setTab((t) => t ?? firstTab(now)); }, (e) => setMissing(toError(e))); }, [id, job?.result]); // again when descriptions were added
-  const away = leaving.use();
-  const done: Props["done"] = (next, text) => { setS(next); if (text) toast(text, !!next.enrichError); loadSources().catch(toastError); };
+  const [read, setRead] = useState(false);
+  const saver: Saver = useRef({ onRead: () => setRead(true) });
+  const [round, setRound] = useState(0); // another database: its tables start anew
+  const [title, setTitle] = useState<string>();
+  const [ready, setReady] = useState(false), [stopping, setStopping] = useState(false);
+  const steps = useAction();
+  const done: Props["done"] = (next, text) => { setS(next); if (text && !adding) toast(text, !!next.enrichError); loadSources().catch(toastError); };
   const back = <button type="button" onClick={() => view.set({ name: "sources" })} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted hover:bg-hover hover:text-ink"><ArrowLeft className="size-4" />Data sources</button>;
   if (!s) return <Page back={back} title="Data source">{missing ? <ErrorNote error={missing} /> : <Spinner label="Opening" />}</Page>;
 
   const files = s.connector === "files";
-  const list: [Tabs, string][] = [...(files ? [] : [["connection", "Connection"] as [Tabs, string]]), ["data", s.connector === "mongodb" ? "Collections and context" : "Tables and context"], ["answers", "Answers"]];
   const rename = () => { setDialog(undefined); void run(async () => done(await api.updateSource(id, { name }), "Renamed")).then((ok) => { if (!ok) toast("That name is taken or not valid", true); }); };
-  const refresh = () => ifSaved(() => {
+  const afterSaving = (go: () => void) => (adding ? void (saver.current.data?.() ?? Promise.resolve()).catch(() => {}).then(go) : ifSaved(go)); // the steps save by themselves
+  const refresh = () => afterSaving(() => {
     if (!files) setTab("data");
     void run(() => load(async (lose) => {
       const now = await api.refreshSource(id, lose);
+      if (now.moved) { setNews({ moved: now.moved }); forgetJob(id); setRound((n) => n + 1); return done(now); }
       const changes = now.changes, some = changes && newsLines({ changes }, nounOf(s.connector)).length > 0;
       setNews(some ? { changes } : undefined);
       done(now, now.status === "Error" ? undefined : files ? "Files loaded again" : some ? undefined : "Nothing changed since the last time");
     }).catch(toastError));
   });
   const props = { s, done, describing };
+  const connection = <ConnectionTab {...props} onNext={adding ? () => setTab("data") : undefined} onMoved={(moved) => { setNews({ moved }); forgetJob(id); setRound(round + 1); setTab("data"); }} />;
+  const data = <TablesAndContext key={round} s={s} done={done} refresh={refresh} refreshing={busy} news={news} onNews={setNews} first={firstPart(s)} files={files && (adding ? <></> : <Files {...props} />)} saver={adding ? saver : undefined} />;
+  const deleteNow = async () => { await api.deleteSource(id); leaveNow(); await loadSources(); view.set({ name: "sources" }); };
+
+  if (ready) {
+    return (
+      <Page back={back} title={`${s.name} is ready`} text="What would you like to do first?">
+        <div className="flex flex-wrap gap-2">{openings(s).map((o, i) => <Button key={o.label} variant={i ? "secondary" : "primary"} icon={o.icon} disabled={o.disabled} onClick={o.onSelect}>{o.label}</Button>)}</div>
+      </Page>
+    );
+  }
+  if (adding && tab) {
+    const typed = title?.trim() || s.name;
+    const finish = () => { currentSource.set(id); newQuery.set({ n: newQuery.get().n + 1, sql: "", source: id }); setReady(true); }; // the SQL Editor opens on it next time, not on the last tab
+    /** Saves what is there, then goes on. What cannot be saved is shown in its step. */
+    const goOn = (to: Place | "end") => void steps.run(async () => {
+      for (const p of ["data", "answers"] as const) {
+        if (tab === "connection" || (p === "answers" && to === "answers")) continue;
+        try { await saver.current[p]?.(); } catch (e) { setTab(p); throw e; }
+      }
+      if (typed !== s.name) done(await api.updateSource(id, { name: typed }));
+      if (to === "end") finish(); else setTab(to);
+    });
+    /** What was chosen is kept, also when the connection or the files change then. What cannot be saved yet stays in its step. */
+    const goBack = () => void steps.run(async () => { if (tab === "data") await saver.current.data?.().catch(() => {}); setTab(tab === "data" ? "connection" : "data"); });
+    const select = purpose(nounOf(s.connector));
+    return (
+      <Page back={<Button small variant="ghost" onClick={() => setStopping(true)}>Cancel</Button>}
+        title={tab === "data" ? select.title : tab === "answers" ? "Say how to answer" : files ? "Add files" : `Connect to ${kindName(s.connector)}`}
+        text={tab === "data" ? select.text : tab === "answers" ? "Optional. You can change this later in the settings." : files ? "Files are copied into a private database on this computer. The originals stay as they are." : "Your password is encrypted and stays on this computer."}>
+        <Steps kind={s.connector} now={tab} />
+        {tab === "connection" && (files ? <Files {...props} first /> : connection)}
+        <div hidden={tab !== "data"}>{data}</div>
+        <div hidden={tab !== "answers"}><Answers {...props} saver={saver} /></div>
+        {(files || tab !== "connection") && <div className="sticky bottom-4 z-10 mt-5 space-y-2.5 rounded-xl border bg-panel p-3 shadow-pop">
+          {steps.error && <ErrorNote error={steps.error} />}
+          <div className="flex flex-wrap items-center gap-2">
+            {tab !== "connection" && <Button disabled={steps.busy} onClick={goBack}>Back</Button>}
+            <label className="mr-auto flex items-center gap-2">Name<Input maxLength={80} value={title ?? s.name} onChange={(e) => setTitle(e.target.value)} className="w-56" /></label>
+            {tab !== "connection" && <Button variant={tab === "answers" ? "primary" : "secondary"} busy={steps.busy} disabled={!read} onClick={() => goOn("end")}>Finish</Button>}
+            {tab !== "answers" && <Button variant="primary" busy={steps.busy} disabled={!read} onClick={() => goOn(tab === "connection" ? "data" : "answers")}>Continue</Button>}
+          </div>
+        </div>}
+        {losing}
+        <Leaving text={`"${s.name}" is in your list of data sources, but your last changes in these steps are not saved.`} />
+        <Dialog open={stopping} onClose={() => setStopping(false)} title={`Keep "${s.name}"?`} footer={<>
+          <Button variant="danger" busy={busy} onClick={() => run(deleteNow).then((ok) => { if (!ok) toast("It could not be removed. Delete it in the list of data sources.", true); })}>Remove it</Button>
+          <Button variant="primary" onClick={() => { leaveNow(); view.set({ name: "sources" }); }}>Keep it for later</Button></>}
+          description={`${files ? "The files are loaded" : "The connection works and is saved"}. Keep it, and go on later in its settings; what you changed since the last step is not saved. Or remove it from this computer. ${files ? "Your original files stay." : "The database itself is not touched."}`} />
+      </Page>
+    );
+  }
   return (
     <Page back={back} title={s.name}
       text={<span className="flex items-center gap-2"><StatusDot status={s.status} />{s.status}, {kindName(s.connector)}, <span className="selectable truncate">{s.location}</span></span>}
@@ -235,21 +284,21 @@ export function SourceDetail({ id, part }: { id: string; part?: "tables" }) {
       {/* On that tab the box with the next step says these two, and what to do. */}
       {s.statusMessage && !(tab === "data" && (!s.tables.length || /^The tables changed: (table|column) \S+ is not in the database$/.test(s.statusMessage))) && <div className="mb-5"><ErrorNote error={{ message: s.statusMessage }} /></div>}
       <div role="tablist" aria-label="Data source" className="tabs mb-5 flex gap-5 border-b">
-        {list.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { if (tab !== k) ifSaved(() => setTab(k)); }} className={cx("-mb-px border-b-2 pb-2", tab === k ? "border-accent font-medium" : "border-transparent text-muted hover:text-ink")}>{label}</button>)}
+        {placesOf(s.connector).map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { if (tab !== k) ifSaved(() => setTab(k)); }} className={cx("-mb-px border-b-2 pb-2", tab === k ? "border-accent font-medium" : "border-transparent text-muted hover:text-ink")}>{label}</button>)}
       </div>
-      <div role="tabpanel" key={`${tab}${tab === "connection" ? s.updatedAt : ""}`}>
-        {tab === "data" && <TablesAndContext s={s} done={done} refresh={refresh} refreshing={busy} news={news} onNews={setNews} first={firstPart(s)} files={files && <Files {...props} />} />}
-        {tab === "connection" && <ConnectionTab {...props} onMoved={(moved) => { setNews({ moved }); forgetJob(id); setTab("data"); }} />}
+      <div role="tabpanel" key={tab}>
+        {tab === "data" && data}
+        {tab === "connection" && connection}
         {tab === "answers" && <Answers {...props} />}
       </div>
       {losing}
-      {away && <Confirm title="Leave without saving?" text="Your changes to the tables, descriptions and rules are not saved yet." action="Leave without saving" cancel="Stay here" onClose={() => leaving.set(null)} onConfirm={leaveNow} />}
+      <Leaving text="Your changes to the tables, descriptions and rules are not saved yet." />
       <Dialog open={dialog === "rename"} onClose={() => setDialog(undefined)} title="Rename data source" footer={<><Button onClick={() => setDialog(undefined)}>Cancel</Button><Button variant="primary" disabled={!name.trim()} onClick={rename}>Rename</Button></>}>
         <Input autoFocus aria-label="Name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) rename(); }} />
       </Dialog>
       {dialog === "delete" && <Confirm title={`Delete "${s.name}"?`} action="Delete data source" onClose={() => setDialog(undefined)}
         text={`Its connection, business context, verified questions, chats with your votes, saved queries and history are removed from this computer. ${files ? "Your original files stay." : "The database itself is not touched."} This can't be undone.`}
-        onConfirm={async () => { await api.deleteSource(id); setUnsaved(null); await loadSources(); view.set({ name: "sources" }); }} />}
+        onConfirm={deleteNow} />}
     </Page>
   );
 }

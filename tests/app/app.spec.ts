@@ -46,6 +46,14 @@ with psycopg.connect(os.environ["PG_TEST_URL"], autocommit=True, **({"dbname": s
 const onServer = (...sql: string[]) => inDatabase(second ? "dm_walk_second" : "", ...sql);
 const saveAs = (file: string) => app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, file);
 const questionsSent = async () => (await (await fetch("http://127.0.0.1:9999/seen")).json()).seen;
+/** The last steps of adding a source, without going into them, to the choice of what to open. */
+const finish = async (name?: string) => {
+  const main = page.getByRole("main");
+  if (name) await main.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+  await main.getByRole("button", { name: "Finish" }).click();
+  await expect(main.getByRole("heading", { name: name ? `${name} is ready` : / is ready$/ })).toBeVisible();
+};
+const goOn = () => page.getByRole("main").getByRole("button", { name: "Continue", exact: true }).click();
 const nav = (name: string) => page.getByRole("complementary").getByRole("button", { name }).first().click();
 
 // The tests share one app and build on each other. After a failure the next one starts with a new app that has a model and the
@@ -475,8 +483,9 @@ test("add a CSV file and change a data source", async () => {
   await page.getByRole("button", { name: "Choose files" }).click();
   await page.getByRole("button", { name: "Preview 3 columns" }).click();
   await shot("11-add-files");
-  await page.getByRole("button", { name: "Add data source" }).click();
-  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await goOn();
+  await expect(page.getByRole("heading", { name: "Select tables to ask questions about" })).toBeVisible();
+  await finish();
   await nav("Data sources");
   await shot("12-sources");
   await page.getByRole("button", { name: /^Settings for .*Shop Visits/ }).click();
@@ -513,6 +522,9 @@ test("add a CSV file and change a data source", async () => {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Nothing is listening on localhost port 1. Check that PostgreSQL is running.");
   await shot("14-connect-failed");
+  await nav("Data sources"); // what was typed is not lost without a question
+  await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page.getByRole("heading", { name: "Data sources" })).toBeVisible();
 });
 
 test("a data source asks what to open", async () => {
@@ -608,7 +620,10 @@ test("a data source asks what to open", async () => {
   await page.getByRole("button", { name: "Add data source" }).click();
   await page.getByRole("button", { name: /^Files/ }).click();
   await page.getByRole("button", { name: "Choose files" }).click();
-  await page.getByRole("button", { name: "Add data source" }).click();
+  await goOn();
+  await finish();
+  await expect(main.getByRole("button")).toHaveText(["Data sources", "New question", "SQL Editor", "Settings"]);
+  await nav("Data sources");
   await expect(page.getByRole("button", { name: "SQL Editor for till" })).toBeVisible();
   await page.unrouteAll();
   await page.reload();
@@ -637,6 +652,13 @@ test("hidden fields can be looked at, for every kind of data source", async () =
     await expect(page.getByRole("button", { name: "Show connection string" })).toBeVisible();
     await page.getByRole("radio", { name: "Fields" }).click();
     await expect(password).toHaveAttribute("type", "password"); // hidden again
+    // Another kind and back: what was typed is still there. Leaving altogether asks first.
+    await main.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: kind, exact: true }).click();
+    await expect(password).toHaveValue(`Winter ${logo}`);
+    if (kind === "MongoDB") break;
+    await nav("Data sources");
+    await page.getByRole("dialog").getByRole("button", { name: "Leave without saving" }).click();
   }
   await page.getByRole("radio", { name: "Connection string" }).click();
   const field = page.getByLabel("Connection string", { exact: true }).last();
@@ -664,6 +686,7 @@ test("hidden fields can be looked at, for every kind of data source", async () =
   await shot("89-dark-string-shown");
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await nav("Settings");
+  await page.getByRole("dialog").getByRole("button", { name: "Leave without saving" }).click();
   await main.getByRole("listitem").filter({ hasText: "Anthropic" }).getByRole("button", { name: "Add key" }).click();
   await main.getByLabel("API key", { exact: true }).fill("not-a-key");
   await main.getByRole("button", { name: "Show API key" }).click();
@@ -716,9 +739,14 @@ test("it is clear that questions use only the selected tables", async () => {
   await expect(count).toHaveText(`${total} of ${total} selected`);
   // The same words when a database is added, and MongoDB has collections. No server is asked.
   const seen = { id: "shop.visits", schema: "shop", name: "visits", kind: "collection", rowCount: 3, comment: "", columns: [] };
-  await page.route((u) => /\/(test|databases|schema)$/.test(u.pathname), (route) => {
-    const at = new URL(route.request().url()).pathname;
-    return route.fulfill({ json: at.endsWith("/databases") ? [{ name: "shop", system: false }] : at.endsWith("/schema") ? { dialect: "mongodb", defaultSchema: "shop", schemas: [], tables: [seen] } : { ok: true, steps: [] } });
+  await page.route((u) => /\/(test|datasources|schema|context)$|\/datasources\/[^/]+$/.test(u.pathname), async (route) => {
+    const at = new URL(route.request().url()).pathname, reply = (json: object) => route.fulfill({ json });
+    if (at.endsWith("/schema")) return reply({ dialect: "mongodb", defaultSchema: "shop", schemas: [], tables: [seen] });
+    if (at.endsWith("/context")) return reply({ text: "", context: { tables: {} }, kept: {} });
+    if (at.endsWith("/test")) return reply({ ok: true, steps: [] });
+    if (at.endsWith("/datasources") && route.request().method() === "GET") return route.continue();
+    const list = await (await route.fetch({ url: route.request().url().replace(/\/datasources.*/, "/datasources"), method: "GET" })).json();
+    return reply({ ...list[0], connector: "mongodb", connection: { mode: "uri", hasPassword: true, uriDisplay: "db.example.com/shop" }, tables: [], changedTables: [], settings: {}, semanticYaml: "" });
   });
   await nav("Data sources");
   await page.getByRole("button", { name: "Add data source" }).click();
@@ -727,14 +755,126 @@ test("it is clear that questions use only the selected tables", async () => {
   await page.getByLabel("Connection string", { exact: true }).last().fill("mongodb://db.example.com/shop");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(main.getByRole("heading", { name: "Select collections to ask questions about" })).toBeVisible();
+  await expect(main.getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveText(["1. Connection", "2. Collections and context", "3. Answers"]);
   await expect(main.getByText("The AI uses only the selected collections to answer your questions. The SQL Editor can still use every collection.")).toBeVisible();
   await expect(main.getByText("1 of 1 selected", { exact: true })).toBeVisible();
   await all.click();
-  await expect(main.getByText("Questions need at least one collection. Select one to continue.")).toBeVisible();
-  await expect(main.getByRole("button", { name: "Add data source" })).toBeDisabled();
+  for (const button of ["Continue", "Finish"]) {
+    await main.getByRole("button", { name: button }).click();
+    await expect(main.getByRole("alert")).toHaveText("Questions need at least one collection.");
+  }
   await shot("97-select-collections");
   await page.unrouteAll();
   await nav("New question");
+});
+
+test("adding a data source has the steps of its settings", async () => {
+  const main = page.getByRole("main"), steps = main.getByRole("list", { name: "Steps" }), here = steps.locator("[aria-current=step]");
+  const dark = async (name: string) => { await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(name); await page.evaluate(() => document.documentElement.classList.remove("dark")); };
+  const csv = path.join(userData, "bookings.csv");
+  writeFileSync(csv, "day,guests\n2026-01-01,12\n");
+  await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, csv);
+  const add = async (kind: string | RegExp) => { await nav("Data sources"); await page.getByRole("button", { name: "Add data source" }).click(); await page.getByRole("button", { name: kind }).click(); };
+  // The same parts, in the same order, for every kind of database.
+  await page.route((u) => /\/datasources\/[^/]+$/.test(u.pathname), async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: { ...(await r.json()), ...like } }); });
+  let like: object = {};
+  const parts = () => main.evaluate((el) => [...el.querySelectorAll("form label, form button, section h2")].map((x) => (x.getAttribute("aria-label") ?? x.textContent ?? "").replace(" (optional)", "").trim()).filter((x) => x && !["Connect", "Save connection", "Schema"].includes(x)));
+  for (const [kind, connector] of [["PostgreSQL", "postgres"], ["MySQL", "mysql"], ["MariaDB", "mariadb"], ["SQL Server", "sqlserver"], ["MongoDB", "mongodb"]]) {
+    await add(new RegExp(`^${kind}$`));
+    await expect(steps.getByRole("listitem")).toHaveText(["1. Connection", connector === "mongodb" ? "2. Collections and context" : "2. Tables and context", "3. Answers"]);
+    await expect(here).toHaveText("1. Connection");
+    const adding = await parts();
+    if (connector === "postgres") { await shot("98-steps-connection"); await dark("98-steps-connection-dark"); }
+    like = { connector, connection: { mode: "fields", host: "db.example.com", port: "1", database: "shop", username: "ann", hasPassword: true } };
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Settings for Shop Visits" }).click();
+    await expect(main.getByRole("button", { name: "Save connection" })).toBeVisible();
+    expect(await parts()).toEqual(adding);
+    expect(adding).toContain("SQL Editor");
+  }
+  await page.unrouteAll();
+  // A connection that fails: nothing is saved, and what was typed stays.
+  await add("PostgreSQL");
+  await main.getByLabel("Port", { exact: true }).fill("1");
+  await main.getByLabel("User name").fill("ann");
+  await main.getByLabel("Password", { exact: true }).fill("Winter");
+  await main.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(main.getByRole("status")).toContainText("Nothing is listening on localhost port 1.");
+  await main.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(main.getByRole("status")).toContainText("Nothing is listening on localhost port 1.");
+  await expect(main.getByLabel("Password", { exact: true })).toHaveValue("Winter");
+  await expect(here).toHaveText("1. Connection");
+  await main.getByRole("button", { name: "Back", exact: true }).click();
+  // Files: the files, then the same places as in the settings.
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await expect(steps.getByRole("listitem")).toHaveText(["1. Files", "2. Tables and context", "3. Answers"]);
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await goOn();
+  await expect(here).toHaveText("2. Tables and context");
+  await page.getByRole("button", { name: /^bookings/ }).click();
+  await page.getByLabel("What guests means").fill("People, not rooms");
+  await shot("99-steps-tables");
+  await dark("99-steps-tables-dark");
+  const size = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], was = w.getSize(); w.setSize(880, 560); return was; });
+  expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await shot("99-steps-tables-small");
+  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), size);
+  // With the keyboard: on, and back to what was typed.
+  await main.getByRole("button", { name: "Continue", exact: true }).press("Enter");
+  await expect(here).toHaveText("3. Answers");
+  await main.getByLabel("Instructions").fill("A guest is one person.");
+  await main.getByLabel("Rows per answer").selectOption("100");
+  await shot("100-steps-answers");
+  await dark("100-steps-answers-dark");
+  await main.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await expect(main.getByLabel("What guests means")).toHaveValue("People, not rooms");
+  await main.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await expect(here).toHaveText("1. Files");
+  await expect(main.getByText("bookings.csv", { exact: true })).toBeVisible();
+  await goOn(); await goOn();
+  await expect(main.getByLabel("Instructions")).toHaveValue("A guest is one person.");
+  // Cancel asks. Closed, the question changes nothing.
+  await main.getByRole("button", { name: "Cancel" }).click();
+  await shot("101-steps-cancel");
+  await page.keyboard.press("Escape");
+  await expect(main.getByLabel("Instructions")).toHaveValue("A guest is one person.");
+  await finish("Hotel");
+  await shot("102-steps-ready");
+  await dark("102-steps-ready-dark");
+  await expect(main.getByRole("button")).toHaveText(["Data sources", "New question", "SQL Editor", "Settings"]);
+  await main.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^bookings/ }).click();
+  await expect(main.getByLabel("What guests means")).toHaveValue("People, not rooms");
+  await main.getByRole("tab", { name: "Answers" }).click();
+  await expect(main.getByLabel("Instructions")).toHaveValue("A guest is one person.");
+  await expect(main.getByLabel("Rows per answer")).toHaveValue("100");
+  // Another one: closed in the middle it stays in the list, and Cancel can remove it.
+  for (const end of ["close", "remove"]) {
+    await add(/^Files/);
+    await page.getByRole("button", { name: "Choose files" }).click();
+    await goOn();
+    await expect(main.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(end === "close" ? "bookings" : "bookings 2");
+    if (end === "close") { // from here on without an AI model
+      await page.route((u) => u.pathname.endsWith("/settings"), async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: { ...(await r.json()), defaultModel: null } }); });
+      await page.reload();
+      continue;
+    }
+    await expect(main.getByRole("status", { name: "Next step" })).toContainText("set up an AI model that does. You can also go on without it");
+    await expect(main.getByRole("button", { name: "Finish" })).toBeEnabled();
+    await shot("104-steps-no-ai");
+    await main.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove it" }).click();
+  }
+  await expect(page.getByRole("button", { name: "Settings for bookings", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings for bookings 2" })).toHaveCount(0);
+  for (const name of ["bookings", "Hotel"]) {
+    await page.getByRole("button", { name: `Settings for ${name}`, exact: true }).click();
+    await choose("More", "Delete");
+    await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
+    await expect(page.getByRole("button", { name: `Settings for ${name}`, exact: true })).toHaveCount(0);
+  }
+  await page.unrouteAll();
+  await page.reload();
 });
 
 test("the settings of a database start with its connection", async () => {
@@ -788,11 +928,11 @@ test("loaded files are a SQL database: edit, make tables, load again, undo", asy
   await page.getByRole("button", { name: /^Files/ }).click();
   await page.route("**/files/preview", async (route) => { if (route.request().postData()?.includes("shops.csv")) await page.waitForTimeout(1500); await route.continue(); });
   await page.getByRole("button", { name: "Choose files" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("Warehouse"); // while the second file is still being read
   await expect(page.getByText("shops.csv")).toBeVisible();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Warehouse");
   await page.unroute("**/files/preview");
-  await page.getByRole("button", { name: "Add data source" }).click();
+  await goOn();
+  await finish("Warehouse");
+  await page.getByRole("main").getByRole("button", { name: "New question" }).click();
   await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
   await shot("32-files-ask-or-edit");
   await nav("SQL Editor"); // it shows the new files, not the source of the last tab
@@ -999,9 +1139,8 @@ test("describe with AI: stopped, tried again, and seen after a look at another s
   await page.getByRole("button", { name: "Add data source" }).click();
   await page.getByRole("button", { name: /^Files/ }).click();
   await page.getByRole("button", { name: "Choose files" }).click();
-  await page.getByRole("checkbox").last().click(); // without the AI for now
-  await page.getByRole("button", { name: "Add data source" }).click();
-  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await goOn();
+  await finish(); // without the AI for now
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*slow moves/ }).click();
   const context = page.getByRole("tab", { name: "Tables and context" }), next = page.getByRole("status", { name: "Next step" });
@@ -1057,9 +1196,8 @@ test("one question about two data sources", async () => {
   await page.getByRole("button", { name: /^Files/ }).click();
   await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, csv);
   await page.getByRole("button", { name: "Choose files" }).click();
-  await page.getByRole("textbox", { name: "Name" }).fill("Targets 2026");
-  await page.getByRole("button", { name: "Add data source" }).click();
-  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await goOn();
+  await finish("Targets 2026");
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*Targets 2026/ }).click();
   await page.getByRole("tab", { name: "Answers" }).click();
@@ -1138,11 +1276,8 @@ test("tables and context of a large database with several schemas", async () => 
     await page.getByRole("radio", { name: "Connection string" }).click();
     await page.getByLabel("Connection string", { exact: true }).last().fill(url.toString());
     await page.getByRole("button", { name: "Connect", exact: true }).click();
-    await page.getByRole("checkbox", { name: /number_13 columns/ }).check();
-    await page.getByRole("textbox", { name: "Name" }).fill("Large");
-    await page.getByRole("checkbox", { name: /Let AI describe/ }).uncheck();
-    await page.getByRole("button", { name: "Add data source" }).click();
-    await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+    await page.getByRole("checkbox", { name: /number_13$/ }).check();
+    await finish("Large");
     await nav("Data sources");
     await page.getByRole("button", { name: "Settings for Large" }).click();
     await page.getByRole("tab", { name: "Tables and context" }).click();
@@ -1212,11 +1347,8 @@ test("collections and context: fields inside fields", async () => {
   await page.getByRole("radio", { name: "Connection string" }).click();
   await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.MONGO_WALK_URL!);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await page.getByRole("checkbox", { name: /orders/ }).check();
-  await page.getByRole("textbox", { name: "Name" }).fill("Documents");
-  await page.getByRole("checkbox", { name: /Let AI describe/ }).uncheck();
-  await page.getByRole("button", { name: "Add data source" }).click();
-  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "orders", exact: true })).toBeChecked(); // few: all are selected
+  await finish("Documents");
   await nav("Data sources");
   await page.getByRole("button", { name: "Settings for Documents" }).click();
   await page.getByRole("tab", { name: "Collections and context" }).click();
@@ -1255,10 +1387,7 @@ test("MongoDB without a database name", async () => {
   await expect(page.getByText(/^3 of \d+ selected$/)).toBeVisible();
   await shot("79-mongodb-collections");
   await dark("79-mongodb-collections-dark");
-  await page.getByRole("textbox", { name: "Name" }).fill("Everything");
-  await page.getByRole("checkbox", { name: /Let AI describe/ }).uncheck();
-  await page.getByRole("button", { name: "Add data source" }).click();
-  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await finish("Everything");
   await shot("80-mongodb-start");
   await nav("Data sources");
   await page.getByRole("button", { name: "Settings for Everything" }).click();
@@ -1302,10 +1431,22 @@ test("a real PostgreSQL database", async () => {
   await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.PG_TEST_URL!);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Select tables to ask questions about" })).toBeVisible();
-  await page.getByRole("textbox", { name: "Name" }).fill("Test database");
   await shot("17-choose-tables");
+  // Closed here: it waits in the list, says what is missing, and has its password.
+  await page.reload();
+  await nav("Data sources");
+  await expect(page.getByText(/^Not finished yet\. Select tables to ask questions about\. Open Settings/)).toBeVisible();
+  await shot("103-not-finished");
+  await page.getByRole("button", { name: /^Settings for / }).filter({ visible: true }).and(page.locator("li", { hasText: "Not finished yet" }).getByRole("button")).click();
+  await choose("More", "Delete");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
   await page.getByRole("button", { name: "Add data source" }).click();
-  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await page.getByRole("button", { name: "PostgreSQL" }).click();
+  await page.getByRole("radio", { name: "Connection string" }).click();
+  await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.PG_TEST_URL!);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: /^All tables/ })).toBeChecked();
+  await finish("Test database");
   // With a table choice that is not saved yet: it is saved first.
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*Test database/ }).click();
@@ -1346,7 +1487,7 @@ test("connect without a database name, choose it, and change it later", async ()
     await shot("40-connect");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Choose a database" })).toBeVisible();
-    await expect(page.getByRole("main").getByRole("textbox", { name: "Schema" })).toHaveValue("public");
+    await expect(page.getByRole("dialog").getByRole("textbox", { name: "Schema" })).toHaveValue("public");
     await expect(page.getByRole("radio", { name: "template1" })).toHaveCount(0);
     await shot("41-choose-database");
     const flip = () => page.evaluate(() => { document.documentElement.classList.toggle("dark"); });
@@ -1357,12 +1498,10 @@ test("connect without a database name, choose it, and change it later", async ()
     await expect(page.getByRole("radio")).toHaveCount(1);
     await page.getByLabel("Find a database").fill("");
     await page.getByRole("radio", { name: "postgres" }).check();
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Choose", exact: true }).click(); // and it goes on by itself
     await expect(page.getByRole("heading", { name: "Select tables to ask questions about" })).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("postgres");
-    await page.getByRole("textbox", { name: "Name" }).fill("Picked");
-    await page.getByRole("button", { name: "Add data source" }).click();
-    await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue(/^postgres/);
+    await finish("Picked");
     await nav("Data sources");
     await page.getByRole("button", { name: /^Settings for .*Picked/ }).click();
     await page.getByRole("tab", { name: "Connection" }).click();
@@ -1400,10 +1539,10 @@ test("another database for the same source: choose its tables, refresh them, and
     await page.getByLabel("Password", { exact: true }).fill(at.password);
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await page.getByRole("radio", { name: names[0] }).check();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByRole("textbox", { name: "Name" }).fill("Moving");
-    await page.getByRole("button", { name: "Add data source" }).click();
-    await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Choose", exact: true }).click();
+    await page.getByRole("button", { name: "Save and describe with AI" }).click();
+    await expect(page.getByRole("status", { name: "Next step" })).toContainText("The AI described");
+    await finish("Moving");
     await nav("Data sources");
     await page.getByRole("button", { name: /^Settings for .*Moving/ }).click();
     await page.getByRole("tab", { name: "Tables and context" }).click();

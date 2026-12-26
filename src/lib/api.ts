@@ -180,7 +180,7 @@ export const api = {
     call<ServerDatabase[]>("POST", "/connections/databases", { connector, connection, datasourceId }),
   readSchema: (connector: Connector, connection: Partial<Connection>, datasourceId?: string) =>
     call<{ defaultSchema: string; tables: TableInfo[] }>("POST", "/connections/schema", { connector, connection, datasourceId }),
-  createSource: (b: { name: string; connector: Connector; connection: Partial<Connection>; tables: string[]; enrich: boolean; settings: Settings }) =>
+  createSource: (b: { name: string; connector: Connector; connection: Partial<Connection>; /** None: they are selected afterwards. */ tables: string[]; enrich: boolean; settings: Settings; /** For the SQL Editor. */ readOnly?: boolean }) =>
     call<Datasource>("POST", "/datasources", b),
   createFromFiles: (b: { name: string; items: FileItem[]; enrich: boolean; settings: Settings }) => call<Datasource>("POST", "/datasources/files", b),
   createSample: () => call<Datasource>("POST", "/datasources/sample"),
@@ -197,7 +197,7 @@ export const api = {
   describe: (id: string, runId: string, tables: string[]) => call<Described>("POST", `${ds(id)}/describe`, { runId, tables }),
   updateFiles: (id: string, b: { items?: FileItem[]; remove?: string[]; enrich?: boolean; lose?: string[] }) => call<DatasourceDetail>("POST", `${ds(id)}/files`, b),
   /** `lose`: the tables whose changes from the SQL Editor the person agreed to lose. Without it the engine asks: WOULD_LOSE. */
-  refreshSource: (id: string, lose: string[] = []) => call<DatasourceDetail & { changes?: Changes }>("POST", `${ds(id)}/refresh`, { lose }),
+  refreshSource: (id: string, lose: string[] = []) => call<DatasourceDetail & { changes?: Changes; /** MongoDB: "/admin" in a string of before now means every database. */ moved?: Moved | null }>("POST", `${ds(id)}/refresh`, { lose }),
   undoLoad: (id: string, lose: string[]) => call<DatasourceDetail>("POST", `${ds(id)}/undo-load`, { lose }),
   deleteSource: (id: string) => call<void>("DELETE", ds(id)),
   previewFile: (path: string, taken: string[], delimiter?: string, encoding?: string) =>

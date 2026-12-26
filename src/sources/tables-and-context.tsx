@@ -1,8 +1,8 @@
 // Which tables the AI uses and what they mean, in one place with one "Save changes".
 import { RefreshCw, Sparkles, X } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { YamlEditor } from "@/editor/code";
-import { api, toError, type ApiError, type Changes, type DatasourceDetail, type Moved, type Schema, type TableInfo } from "@/lib/api";
+import { api, ApiError, toError, type Changes, type DatasourceDetail, type Moved, type Schema, type TableInfo } from "@/lib/api";
 import { ai, currentSource, leaveNow, leaving, setUnsaved, view as screen } from "@/lib/state";
 import { Button, Checkbox, Confirm, ErrorNote, IconButton, Input, Segmented, Spinner } from "@/ui/primitives";
 import { keyOf, problems as findProblems, progress, same, toContext, toDraft, withoutGone, type Context, type Draft, type Loaded, type TableText } from "./context";
@@ -35,9 +35,11 @@ export function newsLines({ moved, changes }: News, noun: string): string[] {
   return lines;
 }
 
-interface Props { s: DatasourceDetail; done: (s: DatasourceDetail, text?: string) => void; refresh: () => void; refreshing: boolean; news?: News; onNews: (n?: News) => void; first: Part; /** Loaded files: what belongs to them, above the list. */ files?: ReactNode }
+interface Props { s: DatasourceDetail; done: (s: DatasourceDetail, text?: string) => void; refresh: () => void; refreshing: boolean; news?: News; onNews: (n?: News) => void; first: Part; /** Loaded files: what belongs to them, above the list. */ files?: ReactNode; /** The source is being added: the steps have the buttons, and save with this. */ saver?: Saver }
+/** What a step has to save before the next one. Throws what is wrong. */
+export type Saver = RefObject<{ data?: () => Promise<void>; answers?: () => Promise<void>; /** The tables are there. */ onRead: () => void }>;
 
-export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, first, files }: Props) {
+export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, first, files, saver }: Props) {
   const noun = nounOf(s.connector), hasAi = !!ai.use()?.defaultModel;
   const [schema, setSchema] = useState<Schema>();
   const [failed, setFailed] = useState<ApiError>();
@@ -56,8 +58,11 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
   now.current = { dirty };
   useEffect(() => {
     Promise.all([api.schema(s.id), api.context(s.id)]).then(([live, l]) => {
-      setSchema(live); setFailed(undefined);
-      if (!now.current.dirty) start(l); // else saving finds out that it changed
+      setSchema(live); setFailed(undefined); saver?.current.onRead();
+      if (now.current.dirty) return; // saving finds out that it changed
+      start(l);
+      // A new source with few tables starts with all. With many the person picks, because the AI reads a description of each.
+      if (saver && !Object.keys(l.context.tables).length && live.tables.length <= MANY) setDraft({ ...toDraft(l), context: { ...l.context, tables: Object.fromEntries(live.tables.map((t) => [keyOf(t, live.defaultSchema), l.kept[keyOf(t, live.defaultSchema)] ?? {}])) } });
     }, (e) => setFailed(toError(e)));
   }, [s.id, s.updatedAt]);
   useEffect(() => {
@@ -65,6 +70,8 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
     return () => setUnsaved(null);
   }, [dirty, saved]);
 
+  const failure = useRef<ApiError>(null);
+  if (saver) saver.current.data = async () => { throw failed ?? new ApiError(`The ${noun}s are still being read.`); };
   const wrong = useMemo(() => (draft && schema ? findProblems(draft, schema) : []), [draft, schema]);
   if (failed) return <div className="space-y-5">{files}<ErrorNote error={failed}>{!files && <Button small busy={refreshing} onClick={refresh}>Refresh</Button>}</ErrorNote></div>;
   if (!schema || !draft || !saved) return <Spinner label={`Reading the ${noun}s`} />;
@@ -74,7 +81,7 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
   const attempt = async (go: (lose: boolean) => Promise<void>, lose = false) => {
     setBusy(true); setError(undefined);
     try { await go(lose); return true; } catch (e) {
-      const x = toError(e);
+      const x = failure.current = toError(e);
       if (x.code === "LOSES_COMMENTS" && !lose) setLosing({ why: x.message, go: async () => { await attempt(go, true); } });
       else setError(x);
       return false;
@@ -114,6 +121,10 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
 
   const selected = Object.keys(draft.context.tables).length;
   const blocked = part !== "text" && (wrong[0]?.text ?? (selected > MOST ? `Select at most ${MOST} ${noun}s.` : !selected ? `Questions need at least one ${noun}.` : undefined));
+  if (saver) saver.current.data = async () => {
+    if (blocked) throw new ApiError(blocked);
+    if (dirty) { if (!(await save())) throw failure.current!; } else if (!Object.keys(saved.context.tables).length) throw new ApiError(`Questions need at least one ${noun}.`);
+  };
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-3">
@@ -123,19 +134,19 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
           <Button small icon={RefreshCw} busy={refreshing} disabled={locked} title={`Read the list of ${noun}s from the database again`} onClick={refresh}>Refresh</Button>
         </div>}
       </div>
-      {part === "tables" && <TablesPart {...{ s, schema, saved, draft, change, locked, dirty, noun, hasAi, wrong, news, onNews, describe, files }} onRead={(t) => setSchema((x) => x && { ...x, tables: x.tables.map((o) => (o.id === t.id ? t : o)) })} />}
+      {part === "tables" && <TablesPart {...{ s, schema, saved, draft, change, locked, dirty, noun, hasAi, wrong, news, onNews, describe, files, keep: saver && (() => saver.current.data!()) }} onRead={(t) => setSchema((x) => x && { ...x, tables: x.tables.map((o) => (o.id === t.id ? t : o)) })} />}
       {part !== "tables" && describing && <Spinner label={`AI is describing your ${noun}s. You can change this afterwards.`} />}
       {part === "measures" && <MeasuresAndRules id={s.id} d={draft} busy={locked} problems={wrong} onChange={change} />}
       {part === "text" && !describing && <>
         <p className="text-muted">Everything about this data source as one text (YAML), to copy or to change many things at once. A column that is not listed is kept from the AI.</p>
         <YamlEditor key={saved.text} value={text} onChange={(t) => { setError(undefined); setText(t); }} />
       </>}
-      {(dirty || error) && <div className="sticky bottom-4 z-10 space-y-2.5 rounded-xl border bg-panel p-3 shadow-pop">
+      {(saver ? error?.code === "CONFLICT" : dirty || error) && <div className="sticky bottom-4 z-10 space-y-2.5 rounded-xl border bg-panel p-3 shadow-pop">
         {error && <ErrorNote error={error}>{error.code === "CONFLICT" && <div className="flex gap-2">
           <Button small onClick={() => attempt(async () => start(await api.context(s.id)))}>Load the newer one</Button>
           <Button small variant="danger" onClick={() => attempt(async () => { const { text: newer } = await api.context(s.id); await save(newer); })}>Replace it with mine</Button>
         </div>}</ErrorNote>}
-        {dirty && <div className="flex items-center gap-3">
+        {dirty && !saver && <div className="flex items-center gap-3">
           <p role="status" className={`min-w-0 flex-1 ${blocked ? "text-bad" : "text-warn"}`}>{blocked || "Not saved yet. Questions use your changes after you save."}</p>
           <Button disabled={locked} onClick={() => start(saved)}>Discard</Button>
           <Button variant="primary" busy={busy} disabled={!!blocked || describing} onClick={() => save()}>Save changes</Button>
@@ -151,7 +162,7 @@ const undescribed = (c: Context) => Object.entries(c.tables).filter(([, t]) => [
 
 interface PartProps {
   s: DatasourceDetail; schema: Schema; saved: Loaded; draft: Draft; change: (f: (d: Draft) => Draft) => void; locked: boolean; dirty: boolean; noun: string; hasAi: boolean;
-  wrong: ReturnType<typeof findProblems>; news?: News; onNews: (n?: News) => void; /** A collection got its fields. */ onRead: (t: TableInfo) => void; describe: (only?: string) => void; files?: ReactNode;
+  wrong: ReturnType<typeof findProblems>; news?: News; onNews: (n?: News) => void; /** A collection got its fields. */ onRead: (t: TableInfo) => void; describe: (only?: string) => void; files?: ReactNode; /** While the source is being added: saves this step. */ keep?: () => Promise<void>;
 }
 
 function TablesPart(p: PartProps) {
@@ -227,18 +238,20 @@ function TablesPart(p: PartProps) {
     if (page && m.near?.isConnected) page.scrollTop += m.near.getBoundingClientRect().top - m.top;
   }, [tables]);
 
-  const rows = (some: typeof shown) => some.map(({ key, t }, i) => <Fragment key={key}>
-    {noun === "collection" && manySchemas && t && t.schema !== some[i - 1]?.t?.schema && <li className="border-t bg-sunken py-1 pr-3 pl-9.5 text-xs font-medium">{t.schema}</li>}
+  const together = (some: typeof shown, name: string, on: boolean) => <li className="border-t bg-sunken px-3 py-1 text-xs font-medium"><Checkbox label={`All of ${name}, ${on ? "selected" : "not selected"}`} checked={on} disabled={locked} onChange={() => choose(some.filter((x) => x.t?.schema === name).map((x) => x.key), !on)}>{name}</Checkbox></li>;
+  const rows = (some: typeof shown, on: boolean) => some.map(({ key, t }, i) => <Fragment key={key}>
+    {noun === "collection" && manySchemas && t && t.schema !== some[i - 1]?.t?.schema && together(some, t.schema, on)}
     <TableRow name={key} info={t} spec={Object.hasOwn(tables, key) ? tables[key] : undefined} kept={aside.current.get(key) ?? saved.kept[key] ?? saved.context.tables[key]} fresh={isFresh(key)} open={open === key} busy={locked}
       isNew={!!t && news.has(t.id)} noun={noun} showSchema={manySchemas} problems={byTable.get(key)} targets={open === key ? targets : NONE} describeLabel={`${dirty ? "Save and describe" : "Describe"} this ${noun} with AI`}
       onSelect={select} onOpen={toggle} onChange={edit} onDescribe={describeOne} />
   </Fragment>);
-  const selectAll = (yes: boolean) => {
-    const keys = shown.filter((x) => x.t || !yes).map((x) => x.key), total = new Set([...Object.keys(tables), ...keys]).size;
+  const selectAll = (yes: boolean) => choose(shown.filter((x) => x.t || !yes).map((x) => x.key), yes);
+  function choose(keys: string[], yes: boolean) {
+    const total = new Set([...Object.keys(tables), ...keys]).size;
     setOpen(undefined);
     if (yes && total > MANY) setAsking(keys);
     else put(keys, yes);
-  };
+  }
   const count = Object.keys(tables).length;
   return (
     <>
@@ -253,9 +266,9 @@ function TablesPart(p: PartProps) {
         </div>
         <ul ref={list} aria-label={noun === "table" ? "Tables" : "Collections"}>
           {!!on.length && <li key=" on" className="border-t bg-sunken px-3 py-1.5 text-xs font-medium text-muted">Selected: the AI uses only these</li>}
-          {rows(on)}
+          {rows(on, true)}
           {!!off.length && <li key=" off" className="border-t bg-sunken px-3 py-1.5 text-xs font-medium text-muted">Not selected: only the SQL Editor uses these</li>}
-          {rows(off)}
+          {rows(off, false)}
           {!shown.length && <li key=" none" className="border-t px-3 py-2 text-muted">{schema.tables.length ? `No ${noun} matches.` : `This login sees no ${noun}s.`}</li>}
         </ul>
       </div>
@@ -267,7 +280,8 @@ function TablesPart(p: PartProps) {
 const NONE: Target[] = [];
 
 /** One box that always says what to do next. What just happened is said here too. */
-function NextStep({ s, noun, selected, needing, dirty, locked, hasAi, wrong, news, onNews, onDescribe, onRemoveGone }: PartProps & { selected: number; needing: number; onDescribe: () => void; onRemoveGone: () => void }) {
+function NextStep({ s, noun, selected, needing, dirty, locked, hasAi, wrong, news, onNews, onDescribe, onRemoveGone, keep }: PartProps & { selected: number; needing: number; onDescribe: () => void; onRemoveGone: () => void }) {
+  const aiSettings = async () => { await keep?.().catch(() => {}); screen.set({ name: "settings", tab: "ai" }); }; // what could not be saved is asked about
   const job = jobs.use()[s.id], requests = Math.ceil(needing / AT_ONCE);
   const box = (lines: ReactNode, button?: ReactNode, close?: () => void) => (
     <div role="status" aria-label="Next step" className="flex items-center gap-4 rounded-xl bg-accent-soft px-4 py-3">
@@ -294,14 +308,15 @@ function NextStep({ s, noun, selected, needing, dirty, locked, hasAi, wrong, new
   if (job?.state === "failed") {
     const setup = job.error!.code === "LLM_NOT_SET_UP" || job.error!.code === "MODEL_GONE";
     return <div className="space-y-2">{!!said.length && box(said)}<ErrorNote error={job.error!}><div className="flex shrink-0 items-center gap-2">
-      {!!needing && <Button small icon={Sparkles} disabled={locked} onClick={onDescribe}>Try again</Button>}{setup && <Button small onClick={() => screen.set({ name: "settings", tab: "ai" })}>AI settings</Button>}
+      {!!needing && <Button small icon={Sparkles} disabled={locked} onClick={onDescribe}>Try again</Button>}{setup && <Button small onClick={aiSettings}>AI settings</Button>}
       <IconButton label="Close" icon={X} onClick={() => forgetJob(s.id)} /></div></ErrorNote></div>;
   }
   if (gone.length) return step(`${gone.slice(0, 3).map((w) => w.text).join(" ")}${gone.length > 3 ? ` And ${gone.length - 3} more.` : ""} Remove this from the selection, then save.`, <Button variant="primary" disabled={locked} onClick={onRemoveGone}>Remove</Button>);
   if (!selected) return step(`Select the ${noun}s you want to ask about. Questions need at least one ${noun}.`);
   if (needing) {
-    return step(`${selected === 1 ? `The selected ${noun} needs` : `${needing} of ${selected} selected ${noun}s ${needing === 1 ? "needs" : "need"}`} a description. Answers are better when the AI knows what your data means. ${hasAi ? `This uses ${plural(requests, "AI request")}.` : `Click a ${noun} to write it, or set up an AI model that does.`}`,
-      hasAi ? describe(dirty ? "Save and describe with AI" : "Describe with AI") : <Button onClick={() => screen.set({ name: "settings", tab: "ai" })}>AI settings</Button>);
+    return step(`${selected === 1 ? `The selected ${noun} needs` : `${needing} of ${selected} selected ${noun}s ${needing === 1 ? "needs" : "need"}`} a description. Answers are better when the AI knows what your data means. ${hasAi ? `This uses ${plural(requests, "AI request")}.` : `Click a ${noun} to write it, or set up an AI model that does.${keep ? ` You can also go on without it, and do this later in the settings of ${s.name}.` : ""}`}`,
+      hasAi ? describe(dirty ? "Save and describe with AI" : "Describe with AI") : <Button onClick={aiSettings}>AI settings</Button>);
   }
+  if (keep) return step(`All selected ${noun}s are described.`);
   return step(`All selected ${noun}s are described. You can ask your ${s.queries7d ? "next" : "first"} question now.`, <Button variant="primary" onClick={() => { currentSource.set(s.id); screen.set({ name: "ask", chat: null }); }}>New question</Button>);
 }

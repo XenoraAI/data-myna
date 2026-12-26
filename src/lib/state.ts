@@ -4,25 +4,26 @@ import { createSavedStore, createStore } from "./store";
 export type View =
   | { name: "ask"; chat: string | null; /** The answer to show. */ at?: string }
   | { name: "editor" }
-  | { name: "sources"; id?: string; add?: boolean; /** What to open in it. */ part?: "tables" }
+  | { name: "sources"; id?: string; add?: boolean; /** What to open in it. */ part?: "tables"; /** The steps of a source that is being added, after the first one. */ adding?: boolean }
   | { name: "quality"; tab?: "attention" | "verified" }
   | { name: "settings"; tab?: "ai" | "general" };
 
 const shown = createStore<View>({ name: "ask", chat: null });
-/** Set by a screen with changes that are not saved: what throws them away. */
-let discard: (() => void) | null = null;
-export const setUnsaved = (d: typeof discard) => { discard = d; };
+/** Set by what has changes that are not saved, each under its own name: how to throw them away. */
+const discards = new Map<string, () => void>();
+export const setUnsaved = (d: (() => void) | null, of = "") => { if (d) discards.set(of, d); else discards.delete(of); };
 /** Where the person wants to go, while they are asked about their changes. */
 export const leaving = createStore<{ go: () => void } | null>(null);
 /** Does it at once, or asks first when something is not saved. */
 export function ifSaved(go: () => void) {
-  if (discard) leaving.set({ go });
+  if (discards.size) leaving.set({ go });
   else go();
 }
+/** Throws away what is not saved, and goes where the person wanted to. */
 export function leaveNow() {
   const to = leaving.get();
-  discard?.();
-  discard = null;
+  for (const discard of discards.values()) discard();
+  discards.clear();
   leaving.set(null);
   to?.go();
 }

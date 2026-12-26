@@ -11,6 +11,10 @@ Versions follow [semver](https://semver.org).
 - Old chats keep the `***` they were saved with. Ask again to see the values.
 - A click on a data source no longer leads straight to its settings. You choose: New question, SQL Editor or Settings. The name of the data source above a chat asks the same.
 - In the settings of a database, Connection is the first tab.
+- Adding a data source has the same steps as its settings, in the same order: Connection (or Files), Tables and context, Answers. A row of steps shows where you are, Back keeps what you did, and Finish is there from the second step on. Then you choose: New question, SQL Editor or Settings.
+- While you add a database you can also use Test, "Choose from the server" and Read-only. A password that you typed is not lost without a question.
+- A new data source is saved as soon as its connection works or its files are loaded. If you stop there, it stays in the list as "Not finished yet", or Cancel removes it.
+- Nothing is sent to the AI while you add a data source, unless you press "Describe with AI". Before, that was switched on.
 - Changing a data source to another database no longer leaves the old one behind. The tables are read again at once, and the app asks you to select some. Descriptions stay for tables that both databases have with the same columns. The rest is no longer used or sent to the AI, comes back when you change back, and the app asks first. Until tables are selected, questions are paused.
 - Tables and context, one place for what used to be two tabs: select a table, and say right there what it holds and what its columns mean. A box at the top always says what to do next. The text (YAML) is still there, under "Edit as text".
 - Measures, rules and other names for values have a form too. Comments that you wrote in the text stay when you use the form; if one cannot stay, the app asks first.
@@ -22,6 +26,7 @@ Versions follow [semver](https://semver.org).
 - Where you select tables, the app now says what that is for: the AI uses only the selected ones to answer questions. If it has no answer and some tables are not selected, the chat says so.
 - Passwords, connection strings and API keys have an eye button that shows what you typed.
 - MongoDB: the database name is optional. Without one, in the fields or in the connection string, a data source has the collections of every database that the user may read, grouped by database. With one, it keeps to that database, as before. Saved data sources stay as they are; to change one, clear its Database field, or paste a connection string without a name.
+- MongoDB: a connection string that ends in `/admin` only says where to sign in, so the data source has every database that the user may read. A saved one gets them when you press Refresh or save its connection, and keeps its selection. To use only the database `admin`, choose it with "Choose from the server".
 - MongoDB: with more than 60 collections, the app first reads only their names, and the fields when you select or open a collection.
 - MongoDB: when signing in fails, the app says in plain words what to check: a wrong user or password, special characters in a connection string, the sign-in database, or the IP access list of Atlas.
 - Counts no longer look like money: "Total tenants" is 2, not $2. Only a column that is clearly an amount gets the currency, in figures, tables and charts.

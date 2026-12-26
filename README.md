@@ -73,7 +73,7 @@ npm run setup   # installs the packages and prepares the Python engine, a few mi
 npm run dev     # starts the app, and reloads it as you edit; the first start downloads Electron
 ```
 
-In the app, add an AI key or a local AI server, then connect a database or choose "Try it with sample data".
+In the app, add an AI key or a local AI server, then add a data source or choose "Try it with sample data". A new data source has three steps: its connection or files, its tables and what they mean, and how to answer. Only the first, and one selected table, are needed; the same places are in its settings.
 
 ## Build the installer
 

@@ -256,3 +256,55 @@ def test_many_collections_are_read_when_they_are_needed(api, server):
         assert api.get(f"{at}/fields", params={"table": "dmn_big.nope"}).status_code == 400
     finally:
         api.delete(at)
+
+
+# ── "/admin" at the end of a connection string ────────────────────────────
+
+def test_admin_in_the_string_is_where_to_sign_in(api, server):
+    for end in ("/admin", "/admin?retryWrites=true"):
+        test, found = look(api, server.uri("dmn_two", end))
+        assert test["ok"] and found == THREE, (end, test, found)
+    test, found = look(api, {**server.uri("dmn_two", "/admin"), "chosenDatabase": "dmn_crm"})
+    assert test["ok"] and found == ["dmn_crm.orders"]
+
+
+def test_collections_that_somebody_made_in_admin_are_there_too(api, server):
+    with pymongo.MongoClient(URLS["mongodb"]) as c:
+        c.admin.dmn_notes.insert_one({"v": 1})
+        try:
+            root = {"mode": "uri", "uri": URLS["mongodb"].split("?")[0].rstrip("/").removesuffix("/admin") + "/admin", "sslMode": "disable"}
+            found = look(api, root)[1]
+            assert "admin.dmn_notes" in found and "dmn_shop.orders" in found and not any(t.startswith("admin.system.") for t in found)
+        finally:
+            c.admin.drop_collection("dmn_notes")
+
+
+def saved_before(at, tables: str):
+    """As an earlier version saved it: only the database admin."""
+    from repository import datasource_repo
+    from routers.app import TENANT
+    ds_id = at.rpartition("/")[2]
+    row = datasource_repo.get(TENANT, ds_id)
+    cfg = {k: v for k, v in row["config"].items() if k != "adminSignsIn"}
+    datasource_repo.update(TENANT, ds_id, {"config": cfg, "semantic_yaml": tables, "tables": ["admin.dmn_notes"] if tables else []})
+
+
+@pytest.mark.parametrize("how", ["refresh", "save"])
+def test_a_saved_source_with_admin_gets_every_database_and_keeps_its_selection(api, server, how):
+    with pymongo.MongoClient(URLS["mongodb"]) as c:
+        c.admin.dmn_notes.insert_one({"v": 1})
+        uri = {"mode": "uri", "uri": URLS["mongodb"].split("?")[0].rstrip("/").removesuffix("/admin") + "/admin", "sslMode": "disable"}
+        r = api.post("/datasources", json={"name": f"Old {how}", "connector": "mongodb", "connection": uri, "tables": []})
+        at = f"/datasources/{r.json()['id']}"
+        try:
+            saved_before(at, "tables:\n  dmn_notes:\n    description: NOTE\n    columns:\n      _id: {type: objectId}\n      v: {type: int}\n")
+            assert [t["id"] for t in api.get(f"{at}/schema", params={"refresh": True}).json()["tables"] if not t["name"].startswith("system.")] == ["admin.dmn_notes"]  # until then as it was
+            now = api.post(f"{at}/refresh") if how == "refresh" else api.patch(at, json={"connection": {"mode": "uri", "uri": ""}})
+            assert now.status_code == 200, now.text
+            now = now.json()
+            assert now["tables"] == ["admin.dmn_notes"] and now["status"] == "Connected" and now["location"].endswith(", all databases") and now["moved"]
+            assert yaml.safe_load(now["semanticYaml"])["tables"]["admin.dmn_notes"]["description"] == "NOTE"
+            assert "dmn_shop.orders" in [t["id"] for t in api.get(f"{at}/schema").json()["tables"]]
+        finally:
+            api.delete(at)
+            c.admin.drop_collection("dmn_notes")

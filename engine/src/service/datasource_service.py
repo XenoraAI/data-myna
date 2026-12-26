@@ -4,6 +4,7 @@ Engine work goes through adapters, semantic work through semantic/, persistence 
 import re
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 
 from common import cancel
 from common.logger import get_logger
@@ -47,6 +48,10 @@ class DatasourceService:
         if row:
             cfg = with_saved_secrets(row, connector, cfg)
         return self.queries.get_connection(connector, cfg)
+
+    def typed(self, tenant_id: str, connector: str, raw: dict | None, ds_id: str | None = None) -> DatabaseAdapter:
+        """resolve() for a connection from the form, and not one that is saved as it was."""
+        return self.resolve(tenant_id, connector, {**(raw or {}), "adminSignsIn": True}, ds_id)
 
     @staticmethod
     def test(adapter: DatabaseAdapter) -> dict:
@@ -115,10 +120,12 @@ class DatasourceService:
         return to_api(self._row(tenant_id, ds_id), detail=True)
 
     def create(self, tenant_id: str, b) -> dict:
-        """Tests the connection, documents the chosen tables and saves the source."""
+        """Tests the connection, documents the chosen tables and saves the source. Without tables it waits for a choice."""
         name = self._name(tenant_id, b.name)
         settings = {k: v for k, v in b.settings.items() if k not in READ_ONLY_KEYS}  # only later, and on its own
-        return self._save_new(tenant_id, self.repo.new_id(), name, self.resolve(tenant_id, b.connector, b.connection),
+        if b.readOnly and b.connector in WRITABLE:
+            settings["readOnly"] = [""]
+        return self._save_new(tenant_id, self.repo.new_id(), name, self.typed(tenant_id, b.connector, b.connection),
                               b.tables, b.enrich, settings)
 
     def create_from_files(self, tenant_id: str, name: str, items: list[dict], enrich: bool, settings: dict) -> dict:
@@ -137,12 +144,14 @@ class DatasourceService:
         test = self._must_connect(adapter)
         live = live_schema(adapter)
         tables = [t.id for t in live] if tables is None else tables
-        text, enrich_error = self._semantic(tenant_id, adapter, live, tables, enrich, name, settings)
+        text, enrich_error = self._semantic(tenant_id, adapter, live, tables, enrich, name, settings) if tables else ("", None)
         self.repo.insert({
             "id": ds_id, "tenant_id": tenant_id, "name": name, "connector": adapter.connector,
             "config": self._stored_config(adapter, items), "secret": crypto.seal(adapter.cfg.secrets()),
-            "tables": tables, "semantic_yaml": text, "settings": settings, "status": "Connected",
-            "stats": stats(catalog.parse(text), live, adapter.default_schema()), "server_version": test.serverVersion})
+            "tables": tables, "semantic_yaml": text, "settings": settings,
+            "status": "Connected" if text else "Needs attention",
+            "status_message": None if text else f"Not finished yet. Select {'tables' if adapter.sqlglot_dialect else 'collections'} to ask questions about",
+            "stats": stats(catalog_or_none(text), live, adapter.default_schema()), "server_version": test.serverVersion})
         if adapter.connector != "files":
             place_repo.saw(ds_id, adapter.place(), seen(live))
         return {**to_api(self.repo.update(tenant_id, ds_id, {}, synced=True)), "enrichError": enrich_error}
@@ -162,7 +171,7 @@ class DatasourceService:
         raw = {**(row["config"] or {}), **(b.connection or {})}  # fields left out keep their saved values
         adapter = None
         if connect or b.tables is not None or b.semanticYaml is not None:
-            adapter = self.resolve(tenant_id, row["connector"], raw, ds_id)
+            adapter = (self.typed if connect else self.resolve)(tenant_id, row["connector"], raw, ds_id)
         if connect:
             _needs_name(adapter)
             schema_cache.forget(f"{tenant_id}:{ds_id}")  # maybe another server
@@ -505,6 +514,12 @@ class DatasourceService:
         with other columns. New columns of a selected table are used from now on.
         Files: load the original files again."""
         ds = self.queries.get_database(tenant_id, ds_id)
+        if ds.connector == "mongodb" and not ds.connection.admin_signs_in and self.typed(tenant_id, "mongodb", ds.row["config"], ds_id).place() != \
+                self.queries.get_connection("mongodb", ds.connection).place():
+            try:
+                return self.update(tenant_id, ds_id, SimpleNamespace(name=None, connection={}, tables=None, semanticYaml=None, settings=None, enrich=False, leave=False))
+            except Exception as e:  # nothing was changed; it goes on with the one database
+                logger.warning("still only the database admin: %s", getattr(e, "code", type(e).__name__))
         if ds.connector == "files":
             items = ds.row["config"].get("sources") or []
             missing = sorted({i["file"] for i in items if not Path(i["path"]).exists()})
@@ -665,6 +680,8 @@ def to_api(row: dict, q7: dict[str, int] | None = None, detail: bool = False) ->
         location = names[0] if len(names) == 1 else f"{len(names)} files"
     elif cfg.get("mode") == "uri":
         location = cfg.get("uriDisplay") or "connection string"
+        if row["connector"] == "mongodb" and cfg.get("adminSignsIn") and not cfg.get("chosenDatabase") and not cfg.get("database"):
+            location = location.removesuffix("/admin")
     else:
         port = "" if (row["connector"] == "mongodb" and cfg.get("srv")) else f":{cfg.get('port')}" if cfg.get("port") else ""
         location = f"{cfg.get('host', '')}{port}/{cfg.get('database', '')}"
