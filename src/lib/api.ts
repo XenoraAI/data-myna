@@ -1,5 +1,6 @@
 import { APP_NAME } from "./name";
 import type { Desktop } from "../../electron/preload";
+import type { Context, Loaded } from "../sources/context";
 import type { Cell, Message, Result, Rows, Step, Match, SendTo, Vote } from "./nlsql/types";
 
 declare global {
@@ -59,7 +60,7 @@ export interface FilePreview extends FileItem {
 
 export interface TableInfo {
   id: string; schema: string; name: string; kind: "table" | "view" | "collection"; rowCount: number | null; comment: string;
-  columns: { name: string; nativeType: string; dataType: string; isPrimaryKey: boolean; foreignKey: { table: string; column: string } | null }[];
+  columns: { name: string; nativeType: string; dataType: string; isPrimaryKey: boolean; foreignKey: { table: string; column: string } | null; comment?: string }[];
 }
 
 export interface Schema { dialect: "postgres" | "mysql" | "tsql" | "duckdb" | "mongodb"; defaultSchema: string; /** Empty where a database has no schemas inside. */ schemas: { name: string; system: boolean }[]; tables: TableInfo[] }
@@ -182,9 +183,17 @@ export const api = {
     call<Datasource>("POST", "/datasources", b),
   createFromFiles: (b: { name: string; items: FileItem[]; enrich: boolean; settings: Settings }) => call<Datasource>("POST", "/datasources/files", b),
   createSample: () => call<Datasource>("POST", "/datasources/sample"),
-  updateSource: (id: string, b: { name?: string; connection?: Partial<Connection>; tables?: string[]; enrich?: boolean; semanticYaml?: string; settings?: Settings; /** The person agreed that another database does not use everything that was written. Without it the engine asks: LEAVES_TEXT. */ leave?: boolean }) =>
+  updateSource: (id: string, b: { name?: string; connection?: Partial<Connection>; settings?: Settings; /** The person agreed that another database does not use everything that was written. Without it the engine asks: LEAVES_TEXT. */ leave?: boolean }) =>
     call<DatasourceDetail & { moved: Moved | null }>("PATCH", ds(id), b),
-  describe: (id: string, runId: string) => call<Described>("POST", `${ds(id)}/describe`, { runId }),
+  /** Tables with their descriptions, measures and rules, for the form and as text. */
+  context: (id: string) => call<Loaded>("GET", `${ds(id)}/context`),
+  /** `saved`: the text that the person started from; another one there now is a CONFLICT. `base`: the text to save, or with
+   *  `context` the one that the form was filled from. `lose`: they agreed that comments go. Without it the engine asks: LOSES_COMMENTS. */
+  saveContext: (id: string, b: { saved: string; base: string; context?: Context; lose?: boolean }) => call<DatasourceDetail>("PUT", `${ds(id)}/context`, b),
+  contextFromText: (id: string, text: string) => call<Pick<Loaded, "text" | "context">>("POST", `${ds(id)}/context/form`, { text }),
+  contextAsText: (id: string, base: string, context: Context, lose = false) => call<{ text: string }>("POST", `${ds(id)}/context/text`, { base, context, lose }),
+  /** At most 40 tables: that is one request to the AI. */
+  describe: (id: string, runId: string, tables: string[]) => call<Described>("POST", `${ds(id)}/describe`, { runId, tables }),
   updateFiles: (id: string, b: { items?: FileItem[]; remove?: string[]; enrich?: boolean; lose?: string[] }) => call<DatasourceDetail>("POST", `${ds(id)}/files`, b),
   /** `lose`: the tables whose changes from the SQL Editor the person agreed to lose. Without it the engine asks: WOULD_LOSE. */
   refreshSource: (id: string, lose: string[] = []) => call<DatasourceDetail & { changes?: Changes }>("POST", `${ds(id)}/refresh`, { lose }),

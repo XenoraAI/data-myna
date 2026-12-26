@@ -79,6 +79,7 @@ def delete(tenant_id: str, ds_id: str) -> bool:
         db.execute("delete from saved_queries where datasource_id = ?", ds_id)
         db.execute("delete from suggestion where datasource_id = ?", ds_id)
         db.execute("delete from source_place where datasource_id = ?", ds_id)
+        db.execute("delete from unselected_text where datasource_id = ?", ds_id)
         db.execute("delete from source_match where ? in (left_source, right_source)", ds_id)
         db.execute("delete from answer where chat in (select id from conversations where source = ?)", ds_id)
         db.execute("delete from verified_test where source = ?", ds_id)

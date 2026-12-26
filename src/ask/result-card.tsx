@@ -72,8 +72,8 @@ export function ResultCard({ r, question, source, several, chat, id, vote, onVot
   // No answer, and there are tables the AI does not know of: it cannot say so itself.
   const left = source && !several && !r.sources && source.tablesSelected < source.tablesTotal && (
     <div className="flex max-w-[680px] items-center gap-3 text-sm text-muted">
-      <p>The AI uses {source.tablesSelected} of {source.tablesTotal} {nounOf(source.connector)}s in {source.name}. If the one you need is missing, select it in Settings, under {source.connector === "files" ? "Files" : source.connector === "mongodb" ? "Collections" : "Tables"}.</p>
-      <Button small onClick={() => view.set({ name: "sources", id: source.id })}>Settings</Button>
+      <p>The AI uses {source.tablesSelected} of {source.tablesTotal} {nounOf(source.connector)}s in {source.name}. If the one you need is missing, select it in Settings, under {source.connector === "mongodb" ? "Collections" : "Tables"} and context.</p>
+      <Button small onClick={() => view.set({ name: "sources", id: source.id, part: "tables" })}>Settings</Button>
     </div>);
   if (r.status === "clarification_needed") {
     return <div className="space-y-4">{steps}<p className="selectable max-w-[680px] text-base">{r.clarification}</p>{left}</div>;

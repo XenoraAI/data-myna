@@ -1,0 +1,120 @@
+// Tables and what they mean, as the form holds them. Everything it does not know stays as it is.
+import type { Schema, TableInfo } from "../lib/api.ts";
+
+export interface ColumnText { description?: string | null; values?: Record<string, unknown> | null; joins?: string | null; /** Keep from the AI: "mask" its values, "exclude" the column. */ pii?: string | null }
+export interface TableText { description?: string | null; synonyms?: unknown[] | null; columns?: Record<string, ColumnText | null> | null }
+export interface Metric { description?: string | null; sql?: string | null; tables?: string[] | null }
+export interface Context {
+  tables: Record<string, TableText | null>; metrics?: Record<string, Metric | null> | null; rules?: unknown[] | null;
+  aliases?: Record<string, unknown> | null; verified_queries?: unknown[] | null;
+}
+export interface Loaded { text: string; context: Context; /** What was written about tables that are not selected. */ kept: Record<string, TableText | null> }
+
+/** Measures and aliases are lists here, so that a name can be typed without running into another one. */
+export interface Draft { from: string; context: Context; metrics: [string, Metric][]; rules: unknown[]; aliases: [string, unknown][] }
+
+export const toDraft = ({ text, context }: Pick<Loaded, "text" | "context">): Draft => ({
+  from: text, context, metrics: Object.entries(context.metrics ?? {}).map(([k, m]) => [k, m ?? {}]), rules: context.rules ?? [], aliases: Object.entries(context.aliases ?? {}),
+});
+
+export function toContext(d: Draft): Context {
+  const out = { ...d.context };
+  if (d.metrics.length || Object.keys(out.metrics ?? {}).length) out.metrics = Object.fromEntries(d.metrics.map(([k, m]) => [k.trim(), m]));
+  if (d.rules.length || out.rules?.length) out.rules = d.rules.filter((r) => r !== "");
+  const aliases = d.aliases.filter(([typed, stored]) => typed.trim() || stored !== "");
+  if (aliases.length || Object.keys(out.aliases ?? {}).length) out.aliases = Object.fromEntries(aliases.map(([k, v]) => [k.trim(), v]));
+  return out;
+}
+
+/** The order of keys does not count. */
+export function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>, keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => Object.hasOwn(y, k) && same(x[k], y[k]));
+}
+
+/** A table's name in the business context: with its schema, except in the default one. */
+export const keyOf = (t: TableInfo, defaultSchema: string) => (t.schema === defaultSchema ? t.name : t.id);
+
+const some = (v: unknown) => !!String(v ?? "").trim();
+export interface ColumnRow { name: string; type: string; text: ColumnText; /** The database no longer has it. */ gone: boolean; /** Not in the text, so the AI does not know of it. */ out: boolean; hidden: boolean }
+
+/** fresh: nothing is saved about this table, so it starts with what the database says. */
+export function columnsOf(t: TableInfo | undefined, spec: TableText | null, fresh: boolean): ColumnRow[] {
+  const texts = spec?.columns ?? {}, there = new Set(t?.columns.map((c) => c.name));
+  const row = (name: string, type: string, start: string, gone: boolean): ColumnRow => {
+    const listed = Object.hasOwn(texts, name), text = { ...(fresh ? { description: start } : {}), ...texts[name] };
+    const out = !listed && !fresh;
+    return { name, type, text, gone, out, hidden: out || (!!text.pii && text.pii !== "mask" && text.pii !== "none") };
+  };
+  return [
+    ...(t ? Object.keys(texts).filter((c) => !there.has(c)).map((c) => row(c, "", "", true)) : []),
+    ...(t?.columns.map((c) => row(c.name, c.nativeType, c.comment || (c.isPrimaryKey ? "Primary key" : ""), false)) ?? []),
+  ];
+}
+export const fieldOf = (t?: TableInfo) => (t?.kind === "collection" ? "field" : "column");
+export const aboutTable = (t: TableInfo | undefined, spec: TableText | null, fresh: boolean) => String(spec?.description ?? (fresh ? t?.comment : "") ?? "");
+
+/** How far a table is described. "needs": the AI has something to fill in. */
+export function progress(t: TableInfo | undefined, spec: TableText | null, fresh: boolean): { needs: boolean; label: string } {
+  const columns = columnsOf(t, spec, fresh).filter((c) => !c.hidden), done = columns.filter((c) => some(c.text.description));
+  const itself = some(aboutTable(t, spec, fresh)), all = done.length === columns.length;
+  if (itself && all) return { needs: false, label: "Described" };
+  if (!itself && done.every((c) => c.text.description === "Primary key")) return { needs: true, label: "Not described yet" };
+  return { needs: true, label: all ? `The ${t?.kind === "collection" ? "collection" : "table"} is not described` : `${done.length} of ${columns.length} ${fieldOf(t)}s described` };
+}
+
+/** Was something written that is worth keeping? */
+export const written = (spec: TableText | null | undefined) =>
+  !!spec && (some(spec.description) || !!spec.synonyms?.length || Object.values(spec.columns ?? {}).some((c) => (some(c?.description) && c?.description !== "Primary key") || !!c?.pii || Object.values(c?.values ?? {}).some(some)));
+
+export interface Problem { /** Where it is shown: a table, or "metric 0". */ at: string; table?: string; column?: string; text: string }
+
+export function problems(d: Draft, schema: Schema): Problem[] {
+  const live = new Map(schema.tables.map((t) => [keyOf(t, schema.defaultSchema), new Set(t.columns.map((c) => c.name))]));
+  const found: Problem[] = [];
+  for (const [table, spec] of Object.entries(d.context.tables)) {
+    const has = live.get(table);
+    if (!has) { found.push({ at: table, table, text: `${table} is no longer in the database.` }); continue; }
+    for (const [column, c] of Object.entries(spec?.columns ?? {})) {
+      if (!has.has(column)) found.push({ at: table, table, column, text: `${table}: ${column} is no longer in the database.` });
+      else if (c?.joins) {
+        const dot = c.joins.lastIndexOf(".");
+        if (!live.get(c.joins.slice(0, dot))?.has(c.joins.slice(dot + 1))) found.push({ at: table, table, column, text: `${table}: ${column} joins to ${c.joins}, which is not in the database.` });
+      }
+    }
+  }
+  const names = d.metrics.map(([n]) => n.trim());
+  d.metrics.forEach(([, m], i) => {
+    const say = (text: string) => found.push({ at: `metric ${i}`, text });
+    const missing = (m.tables ?? []).filter((t) => !Object.hasOwn(d.context.tables, t));
+    if (!names[i]) say("Give this measure a name.");
+    else if (names.indexOf(names[i]) !== i) say(`There are two measures called ${names[i]}.`);
+    else if (!some(m.sql)) say(`Say how ${names[i]} is calculated.`);
+    else if (missing.length) say(`${names[i]} uses ${missing.join(", ")}, which is not selected.`);
+  });
+  const typed = d.aliases.map(([t]) => t.trim());
+  d.aliases.forEach(([, stored], i) => {
+    if (!typed[i] && some(stored)) found.push({ at: `alias ${i}`, text: "Enter what people type." });
+    else if (typed[i] && typed.indexOf(typed[i]) !== i) found.push({ at: `alias ${i}`, text: `${typed[i]} is listed twice.` });
+  });
+  return found;
+}
+
+/** Without what the database no longer has. */
+export function withoutGone(d: Draft, schema: Schema): Draft {
+  const tables = { ...d.context.tables };
+  for (const p of problems(d, schema)) {
+    if (!p.table) continue;
+    if (!p.column) { delete tables[p.table]; continue; }
+    const spec = tables[p.table]!, { [p.column]: was, ...rest } = spec.columns!;
+    const { joins: _gone, ...text } = was ?? {};
+    const there = schema.tables.some((t) => keyOf(t, schema.defaultSchema) === p.table && t.columns.some((c) => c.name === p.column));
+    tables[p.table] = { ...spec, columns: there ? { ...spec.columns, [p.column]: text } : rest };
+  }
+  return { ...d, context: { ...d.context, tables } };
+}
+
+/** A rule with a colon in it is read as a pair. */
+export const ruleText = (r: unknown) => (typeof r === "string" ? r : r && typeof r === "object" ? Object.entries(r).map(([k, v]) => `${k}: ${v}`).join(", ") : String(r ?? ""));

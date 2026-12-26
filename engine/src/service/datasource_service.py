@@ -15,7 +15,7 @@ from llm.client import LlmClient
 from llm.consent import own_model
 from repository import datasource_repo, place_repo, quality_repo
 from security import crypto, statements
-from semantic import catalog, old_marks
+from semantic import catalog, editing, old_marks
 from semantic.enricher import SemanticEnricher
 from service import schema_cache
 from service.schema_cache import live_schema
@@ -73,7 +73,7 @@ class DatasourceService:
         return {"defaultSchema": adapter.default_schema(), "tables": [asdict(t) for t in live]}
 
     @staticmethod
-    def _draft(adapter: DatabaseAdapter, live: list[Table], tables: list[str]) -> dict:
+    def _draft(adapter: DatabaseAdapter, live: list[Table], tables: list[str], with_: list[str] = ()) -> dict:
         ds = adapter.default_schema()
 
         def values_for(t: Table, col: str):
@@ -82,10 +82,10 @@ class DatasourceService:
             vals = adapter.distinct_values(t.schema, t.name, col)
             return None if vals and t.rowCount and len(vals) > t.rowCount * 0.5 else vals  # near-unique: not a code list
 
-        return catalog.draft(live, tables, ds, adapter.cfg.database or ds, values_for if adapter.sqlglot_dialect else None)
+        return catalog.draft(live, tables, ds, adapter.cfg.database or ds, values_for if adapter.sqlglot_dialect else None, with_)
 
     def _semantic(self, tenant_id: str, adapter: DatabaseAdapter, live: list[Table], tables: list[str], enrich: bool,
-                  name: str, settings: dict | None, old_yaml: str | None = None) -> tuple[str, str | None]:
+                  name: str, settings: dict | None, old_yaml: str | None = None, unselected: dict | None = None) -> tuple[str, str | None]:
         """(semantic layer YAML for these tables, why the AI descriptions are missing or None). What `old_yaml`
         says about them is kept."""
         ds = adapter.default_schema()
@@ -93,7 +93,8 @@ class DatasourceService:
         if not cat["tables"]:
             raise ConnectorError("NO_TABLES", "Select at least one table.")
         if old_yaml:
-            cat = catalog.merge(cat, catalog.parse(old_yaml))
+            old = catalog.parse(old_yaml)
+            cat = catalog.merge(cat, {**old, "tables": {**(unselected or {}), **old["tables"]}})
         error = None
         if enrich:
             try:
@@ -101,7 +102,7 @@ class DatasourceService:
             except Exception as e:  # the source works without descriptions
                 error = getattr(e, "message", None) or (str(e).splitlines() or [type(e).__name__])[0]
                 logger.warning("AI descriptions failed: %s", error)
-        return catalog.dump(cat), error
+        return editing.edited(old_yaml, cat) if old_yaml else catalog.dump(cat), error
 
     # ── saved data sources ────────────────────────────────────────────────
 
@@ -186,7 +187,7 @@ class DatasourceService:
             if b.tables is not None:
                 patch["tables"] = b.tables
                 text, enrich_error = self._semantic(tenant_id, adapter, live, b.tables, b.enrich, patch.get("name", row["name"]),
-                                                    b.settings or row["settings"], text)
+                                                    b.settings or row["settings"], text, self._unselected(ds_id, adapter))
             if b.tables is not None or b.semanticYaml is not None:
                 patch.update(self._checked(text, adapter, live))
                 patch.update(self._state(text, adapter, live))
@@ -202,7 +203,85 @@ class DatasourceService:
             if row["semantic_yaml"]:
                 place_repo.keep(ds_id, was, row["semantic_yaml"])
             quality_repo.forget_tests(ds_id)  # they compared rows of the other database
+        elif "semantic_yaml" in patch:
+            self._keep_unselected(ds_id, adapter, row["semantic_yaml"], patch["semantic_yaml"])
         return {**to_api(saved, detail=True), "enrichError": enrich_error, "moved": moved}
+
+    # ── tables and what they mean, in a form ──────────────────────────────
+
+    def context(self, tenant_id: str, ds_id: str) -> dict:
+        """{text, context: the same for the form, kept: what was written about tables that are not selected}."""
+        row = self._row(tenant_id, ds_id)
+        try:
+            kept = self._unselected(ds_id, self.resolve(tenant_id, row["connector"], row["config"], ds_id))
+        except ConnectorError:  # its password does not open: the text can still be read
+            kept = {}
+        return {"text": row["semantic_yaml"], "context": editing.plain(catalog_or_none(row["semantic_yaml"])), "kept": editing.plain(kept)}
+
+    def context_form(self, tenant_id: str, ds_id: str, text: str) -> dict:
+        """Text that somebody typed, for the form. What is wrong in it has to be put right in the text."""
+        row = self._row(tenant_id, ds_id)
+        adapter = self.resolve(tenant_id, row["connector"], row["config"], ds_id)
+        self._checked(text, adapter, live_schema(adapter, f"{tenant_id}:{ds_id}"))
+        return {"text": text, "context": editing.plain(catalog.parse(text))}
+
+    def context_text(self, tenant_id: str, ds_id: str, base: str, context: dict, lose: bool = False) -> dict:
+        row = self._row(tenant_id, ds_id)
+        adapter = self.resolve(tenant_id, row["connector"], row["config"], ds_id)
+        return {"text": self._from_form(ds_id, adapter, live_schema(adapter, f"{tenant_id}:{ds_id}"), base, context, lose)}
+
+    def save_context(self, tenant_id: str, ds_id: str, saved: str, base: str, context: dict | None = None, lose: bool = False) -> dict:
+        """saved: the text that the person started from. base: the text to save, or, with `context`, the one that the
+        form was filled from. lose: they agreed that comments in it are lost."""
+        row = self._row(tenant_id, ds_id)
+        adapter = self.resolve(tenant_id, row["connector"], row["config"], ds_id)
+        live, text = live_schema(adapter, f"{tenant_id}:{ds_id}"), base
+        if row["semantic_yaml"] != saved:
+            raise ConnectorError("CONFLICT", "This was changed somewhere else meanwhile, so your changes are not saved yet.")
+        if context is not None:
+            text = self._from_form(ds_id, adapter, live, base, context, lose)
+        patch = {**self._checked(text, adapter, live), **self._state(text, adapter, live)}
+        if len(catalog.parse(text)["tables"]) > 500:
+            raise ConnectorError("TOO_MANY_TABLES", "Select at most 500 tables.")
+        used = catalog.allowed_ids(catalog.parse(text), adapter.default_schema())
+        if not self.repo.replace_yaml(tenant_id, ds_id, saved, text, patch["stats"]):
+            raise ConnectorError("CONFLICT", "This was changed somewhere else meanwhile, so your changes are not saved yet.")
+        out = self.repo.update(tenant_id, ds_id, {"status": patch["status"], "status_message": patch["status_message"], "tables": [t.id for t in live if t.id in used]})
+        self._keep_unselected(ds_id, adapter, saved, text)
+        return to_api(out, detail=True)
+
+    def _from_form(self, ds_id: str, adapter: DatabaseAdapter, live: list[Table], base: str, context: dict, lose: bool) -> str:
+        if not context.get("tables"):
+            raise ConnectorError("NO_TABLES", "Select at least one table.")
+        ds, old = adapter.default_schema(), catalog_or_none(base)
+        cat, ids = editing.adopt(old, context), {catalog.table_key(t, ds): t.id for t in live}
+        kept = self._unselected(ds_id, adapter)
+        if new := [k for k in cat["tables"] if k not in old["tables"] and k in ids]:
+            draft = self._draft(adapter, live, [ids[k] for k in new], [ids[k] for k in cat["tables"] if k in ids])
+            cat = {**draft, **cat, "tables": dict(cat["tables"])}
+            for k in new:
+                spec, fresh = editing.adopt(kept.get(k) or {}, cat["tables"][k] or {}), draft["tables"][k]
+                cols = spec.get("columns") or {}
+                # A column that was left out before, to keep it from the AI, stays out.
+                names = [c for c in fresh["columns"] if c in cols or k not in kept]
+                cat["tables"][k] = {**fresh, **spec, "columns": {c: {**fresh["columns"][c], **(cols.get(c) or {})} for c in names}}
+            catalog.join_new(cat, live, ds, new)
+        text = editing.edited(base, cat) if old["tables"] else catalog.dump(cat)
+        if not lose and base and (gone := [c for c in editing.comments(base) if c not in text]):
+            raise ConnectorError("LOSES_COMMENTS", f"Comments that you wrote in the text are lost with this change: {' '.join(gone[:3])}")
+        return text
+
+    @staticmethod
+    def _unselected(ds_id: str, adapter: DatabaseAdapter) -> dict:
+        return catalog_or_none(place_repo.unselected(ds_id, adapter.place()))["tables"]
+
+    def _keep_unselected(self, ds_id: str, adapter: DatabaseAdapter, old: str, new: str) -> None:
+        """What was written about a table outlives unselecting it. It is not part of the business context then, so
+        neither the AI nor a check sees it."""
+        was, now, kept = catalog_or_none(old)["tables"], catalog_or_none(new)["tables"], self._unselected(ds_id, adapter)
+        after = {k: s for k, s in {**kept, **was}.items() if k not in now}
+        if after != kept:
+            place_repo.keep_unselected(ds_id, adapter.place(), catalog.dump({"tables": after}) if after else "")
 
     # ── another database ──────────────────────────────────────────────────
 
@@ -355,12 +434,14 @@ class DatasourceService:
             patch["stats"] = stats(catalog.parse(text), live, adapter.default_schema())
         self.repo.update(tenant_id, ds_id, patch)
 
-    def describe(self, tenant_id: str, ds_id: str) -> dict:
-        """The AI writes the descriptions that are empty, and they are saved. {…source, described, complete}."""
+    def describe(self, tenant_id: str, ds_id: str, tables: list[str] | None = None) -> dict:
+        """The AI writes the descriptions that are empty, and they are saved. {…source, described, complete}.
+        tables: only these, as the business context names them. One request, so at most 40."""
         row = first = _with_tables(self._row(tenant_id, ds_id))
-        todo = catalog.undescribed(catalog.parse(row["semantic_yaml"]))
+        empty = catalog.undescribed(catalog.parse(row["semantic_yaml"]))
+        todo = {k: s for k, s in empty.items() if tables is None or k in tables}
         if not todo:
-            return {**to_api(row, detail=True), "described": [], "complete": True}
+            return {**to_api(row, detail=True), "described": [], "complete": not empty}
         model = own_model(row["name"], row["settings"])
         adapter = self.resolve(tenant_id, row["connector"], row["config"], ds_id)
         live, ds = live_schema(adapter, f"{tenant_id}:{ds_id}"), adapter.default_schema()
@@ -372,7 +453,7 @@ class DatasourceService:
                 raise ConnectorError("CONFLICT", "The connection was changed meanwhile, so these descriptions were not saved.", "Start again.")
             cat = catalog.parse(_with_tables(row)["semantic_yaml"])
             added = catalog.fill(cat, written)
-            if not added or self.repo.replace_yaml(tenant_id, ds_id, row["semantic_yaml"], catalog.dump(cat), stats(cat, live, ds)):
+            if not added or self.repo.replace_yaml(tenant_id, ds_id, row["semantic_yaml"], editing.edited(row["semantic_yaml"], cat), stats(cat, live, ds)):
                 return {**to_api(self._row(tenant_id, ds_id), detail=True), "described": added, "complete": not catalog.undescribed(cat)}
         raise ConnectorError("CONFLICT", "The business context keeps changing. Try again.")
 

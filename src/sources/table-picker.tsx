@@ -4,13 +4,16 @@ import { Checkbox, Input } from "@/ui/primitives";
 
 /** MongoDB has collections. A loaded file is a table. */
 export const nounOf = (kind: Connector) => (kind === "mongodb" ? "collection" : "table");
+/** Above this many tables the person is asked, or picks them: the AI reads a description of every selected one. */
+export const MANY = 60;
+export const MOST = 500;
 /** What the choice is for. The engine holds the AI to it: its guard refuses a query on any other table. */
 export const purpose = (noun: string) => ({
   title: `Select ${noun}s to ask questions about`,
   text: `The AI uses only the selected ${noun}s to answer your questions. The SQL Editor can still use every ${noun}.`,
 });
 
-export function TablePicker({ noun, tables, chosen, added = [], onChange }: { noun: string; tables: TableInfo[]; chosen: Set<string>; /** New since the list was last read. */ added?: string[]; onChange: (c: Set<string>) => void }) {
+export function TablePicker({ noun, tables, chosen, onChange }: { noun: string; tables: TableInfo[]; chosen: Set<string>; onChange: (c: Set<string>) => void }) {
   const [q, setQ] = useState("");
   const shown = useMemo(() => tables.filter((t) => t.id.toLowerCase().includes(q.trim().toLowerCase())), [tables, q]);
   const schemas = new Set(tables.map((t) => t.schema)).size > 1;
@@ -29,7 +32,6 @@ export function TablePicker({ noun, tables, chosen, added = [], onChange }: { no
             <Checkbox checked={chosen.has(t.id)} onChange={(on) => set([t.id], on)}>
               <span className="font-medium">{schemas && <span className="font-normal text-muted">{t.schema}.</span>}{t.name}</span>
               <span className="ml-2 text-xs text-faint">{t.columns.length} columns{t.rowCount !== null && t.rowCount >= 0 && `, about ${t.rowCount.toLocaleString()} rows`}{t.kind === "view" && ", view"}</span>
-              {added.includes(t.id) && <span className="ml-2 text-xs font-medium text-accent">New, not described yet</span>}
               {t.comment && <span className="block truncate text-xs text-muted">{t.comment}</span>}
             </Checkbox>
           </li>

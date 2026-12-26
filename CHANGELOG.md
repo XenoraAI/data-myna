@@ -7,11 +7,16 @@ Versions follow [semver](https://semver.org).
 - Personal data is no longer held back. Before, the app marked columns with names such as `email`, `phone` or `salary` by itself, showed `***` in answers or refused the query. Now they are like any other column, in answers, charts, Investigate, tests of verified questions and questions about several sources.
 - The marks that the app made in your data sources are removed once, at the first start. The rest of the Business context stays as it is, and a copy of the app's data is made first. If you had set the same mark yourself, set it again: the saved data does not tell the two apart. Other marks that you made stay.
 - With a cloud AI provider, personal data can now be among the sample values and the first rows of a result that it gets. With a model on your own computer, nothing leaves it.
-- You can still keep a column from the AI: write `pii: mask` or `pii: exclude` in the Business context.
+- You can still keep a column from the AI: open its table under Tables and context, then More beside the column.
 - Old chats keep the `***` they were saved with. Ask again to see the values.
 - A click on a data source no longer leads straight to its settings. You choose: New question, SQL Editor or Settings. The name of the data source above a chat asks the same.
 - In the settings of a database, Connection is the first tab.
 - Changing a data source to another database no longer leaves the old one behind. The tables are read again at once, and the app asks you to select some. Descriptions stay for tables that both databases have with the same columns. The rest is no longer used or sent to the AI, comes back when you change back, and the app asks first. Until tables are selected, questions are paused.
+- Tables and context, one place for what used to be two tabs: select a table, and say right there what it holds and what its columns mean. A box at the top always says what to do next. The text (YAML) is still there, under "Edit as text".
+- Measures, rules and other names for values have a form too. Comments that you wrote in the text stay when you use the form; if one cannot stay, the app asks first.
+- One "Save changes" for tables and descriptions. The app asks before you leave with something unsaved, and does not overwrite what was changed somewhere else meanwhile.
+- "Describe with AI" also works for one table, says before how many AI requests it takes, and does all selected tables in one go, 40 with each request.
+- What you wrote about a table is kept when you unselect it, and comes back when you select it again. The AI does not get it in between.
 - Refresh, a new button above the list of tables: it shows when the list was last read, and says which tables and columns are new or gone. The AI no longer gets tables, columns or verified questions that no longer fit the database.
 - Where you select tables, the app now says what that is for: the AI uses only the selected ones to answer questions. If it has no answer and some tables are not selected, the chat says so.
 - Passwords, connection strings and API keys have an eye button that shows what you typed.

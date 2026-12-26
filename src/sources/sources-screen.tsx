@@ -8,12 +8,12 @@ import { KindMark, kindName } from "./kinds";
 import { needsPassword, openings } from "./openings";
 import { SourceDetail } from "./source-detail";
 
-export function SourcesScreen({ id, add }: { id?: string; add?: boolean }) {
+export function SourcesScreen({ id, add, part }: { id?: string; add?: boolean; part?: "tables" }) {
   const list = sources.use() ?? [];
   const sample = useAction();
   const off = !!keys.use()?.problem;
   if (add) return <AddSource />;
-  if (id) return <SourceDetail id={id} />;
+  if (id) return <SourceDetail id={id} part={part} />;
   const addButton = <Button variant="primary" icon={Plus} onClick={() => view.set({ name: "sources", add: true })}>Add data source</Button>;
   return (
     <Page title="Data sources" text="Databases and files you can ask about." actions={list.length > 0 && addButton}>

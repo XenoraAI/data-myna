@@ -91,7 +91,7 @@ Build on the system you build for: macOS makes a `.dmg` and `.zip`, Windows an `
 - API keys and database passwords are encrypted. The encryption key is kept in the system's keychain (macOS Keychain, Windows DPAPI, or the Linux keyring; without a Linux keyring the app says so in Settings).
 - AI only ever reads. Every query passes a read-only check and runs in a read-only transaction where the database has one. A database login that can only read is still the best protection.
 - Your AI provider receives your questions, the names and descriptions of your tables and columns, some sample values, and the first rows of a result. It gets nothing until you ask. With an AI server on your own computer nothing leaves it. The guide lists [what is sent when](docs/guide.html#privacy).
-- Personal data is treated like any other data: names, email addresses or salaries in your tables can be among the sample values and rows that your AI provider receives. If a column must not go there, mark it in the Business context with `pii: mask` (the AI can count and filter by it, but gets no values) or `pii: exclude` (the AI cannot use it at all), or use a local model.
+- Personal data is treated like any other data: names, email addresses or salaries in your tables can be among the sample values and rows that your AI provider receives. If a column must not go there, open the data source, then Tables and context, the table, and More beside the column. Under "Keep from the AI" choose its values (the AI can still count and filter by it) or all of it. Or use a local model.
 - If a data source is set to a local model, or its provider was removed, nothing about it goes to another provider before you agree.
 - There is no telemetry.
 

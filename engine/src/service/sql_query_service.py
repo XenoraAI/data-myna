@@ -103,7 +103,7 @@ def usable(ctx: SemanticContext, dialect: str, history: list[dict]) -> list[dict
 
 
 NO_TABLES = "Questions are paused: no tables are selected for this data source."
-WHERE = "Select them in Data sources, in the settings of this one."
+WHERE = "Select them in the settings of this data source, under Tables and context."
 
 
 def told(e: Exception, ctx: SemanticContext | None, query) -> str:

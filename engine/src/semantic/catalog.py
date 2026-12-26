@@ -57,11 +57,12 @@ def _key_for_id(table_id: str, default_schema: str) -> str:
 
 
 def draft(tables: list[Table], selected: list[str], default_schema: str, database: str,
-          values_for=None) -> dict:
+          values_for=None, with_: list[str] = ()) -> dict:
     """First draft from the live schema: comments become descriptions, foreign keys become joins,
-    low-cardinality text columns get their values listed. values_for(table, column) -> list|None."""
+    low-cardinality text columns get their values listed. values_for(table, column) -> list|None.
+    with_: tables that are selected already, for the joins."""
     chosen = [t for t in tables if t.id in set(selected)]
-    chosen_ids = {t.id for t in chosen}
+    chosen_ids = {t.id for t in chosen} | set(with_)
     out_tables: dict = {}
     for t in chosen:
         cols: dict = {}
@@ -102,6 +103,15 @@ def _joins_that_hold(tables: dict) -> None:
                 t, _, col = str(cs["joins"]).rpartition(".")
                 if col not in ((tables.get(t) or {}).get("columns") or {}):
                     spec["columns"][c] = {k: v for k, v in cs.items() if k != "joins"}
+
+
+def join_new(cat: dict, live: list[Table], default_schema: str, new: list[str]) -> None:
+    """Foreign keys that lead to the tables in `new`, which were just selected."""
+    for t in live:
+        cols = (cat["tables"].get(table_key(t, default_schema)) or {}).get("columns") or {}
+        for c in t.columns:
+            if c.foreignKey and c.name in cols and not (cols[c.name] or {}).get("joins") and (to := _key_for_id(c.foreignKey["table"], default_schema)) in new:
+                cols[c.name] = {**(cols[c.name] or {}), "joins": f"{to}.{c.foreignKey['column']}"}
 
 
 def present(cat: dict, live: list[Table], default_schema: str) -> dict:
@@ -204,12 +214,25 @@ def grown(text: str, before: dict[str, list[str]], live: list[Table], default_sc
     return dump(cat)
 
 
+def styled(cat: dict) -> dict:
+    """Each column on one line."""
+    def table(spec):
+        if not isinstance(spec, dict):
+            return spec
+        cols = spec.get("columns")
+        return {**spec, **({"synonyms": _FlowList(spec["synonyms"])} if isinstance(spec.get("synonyms"), list) else {}),
+                **({"columns": {c: _Flow(cs) if isinstance(cs, dict) else cs for c, cs in cols.items()}} if isinstance(cols, dict) else {})}
+    return {**cat, "tables": {k: table(v) for k, v in (cat.get("tables") or {}).items()}}
+
+
+def write(value: dict) -> str:
+    return yaml.dump(value, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=120, default_flow_style=False)
+
+
 def dump(cat: dict) -> str:
-    out = dict(cat)
-    out["tables"] = {k: {**(v or {}), "synonyms": _FlowList((v or {}).get("synonyms") or []), "columns": {c: _Flow(cs or {}) for c, cs in ((v or {}).get("columns") or {}).items()}}
-                     for k, v in (cat.get("tables") or {}).items()}
-    return HEADER + "\n" + yaml.dump(out, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=120,
-                                     default_flow_style=False)
+    full = {k: {**(v or {}), "synonyms": (v or {}).get("synonyms") or [], "columns": {c: cs or {} for c, cs in ((v or {}).get("columns") or {}).items()}}
+            for k, v in (cat.get("tables") or {}).items()}
+    return HEADER + "\n" + write(styled({**cat, "tables": full}))
 
 
 def parse(text: str) -> dict:
@@ -328,7 +351,7 @@ class _BlockDumper(yaml.SafeDumper):
 _BlockDumper.add_representer(str, lambda d, v: d.represent_scalar("tag:yaml.org,2002:str", v, style="|" if "\n" in v else None))
 
 
-def _content_end(node, text: str) -> int:
+def content_end(node, text: str) -> int:
     """End of the line holding the node's last value. PyYAML ends a block node at the next token,
     which would take the comments after it too."""
     while not isinstance(node, yaml.ScalarNode) and node.value and not node.flow_style:
@@ -371,11 +394,11 @@ def _changed(text: str, key: str, drop, new: list) -> str:
         out = f"{text.rstrip()}\n{key}:\n{block(new)}\n"
     elif isinstance(node, yaml.SequenceNode) and not node.flow_style:
         indent = node.start_mark.column
-        end = _content_end(node, text)
+        end = content_end(node, text)
         out = f"{text[:end]}\n{block(new, indent)}{text[end:]}" if new else text
         for item, v in reversed(list(zip(node.value, items))):  # last first, so earlier positions hold
             if v not in kept:
-                out = out[:text.rfind("\n", 0, item.start_mark.index) + 1] + out[_content_end(item, text) + 1:]
+                out = out[:text.rfind("\n", 0, item.start_mark.index) + 1] + out[content_end(item, text) + 1:]
     else:  # [] or [{...}] or nothing after the key: written again as a block, a comment on that line stays there
         end = node.end_mark.index
         nl = text.find("\n", end)
@@ -388,7 +411,7 @@ def _changed(text: str, key: str, drop, new: list) -> str:
     except ValueError:
         ok = False
     if not ok:  # unusual YAML (anchors, odd layout): never save a guess
-        raise ValueError(f"This could not be changed automatically. Change it under {key} on the Business context tab.")
+        raise ValueError(f"This could not be changed automatically. Change it under {key}, with Edit as text in the settings of the data source.")
     return out
 
 

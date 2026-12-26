@@ -119,13 +119,53 @@ async def update_source(ds_id: str, b: PatchBody):
     return await run(sources.update, TENANT, ds_id, b)
 
 
-class RunBody(BaseModel):
+class FormBody(BaseModel):
+    base: str = Field(max_length=2_000_000)
+    context: dict[str, Any]
+    lose: bool = False
+
+
+class ContextBody(BaseModel):
+    saved: str = Field(max_length=2_000_000)
+    base: str = Field(max_length=2_000_000)
+    context: dict[str, Any] | None = None
+    lose: bool = False
+
+
+class TextBody(BaseModel):
+    text: str = Field(max_length=2_000_000)
+
+
+@router.get("/datasources/{ds_id}/context")
+async def get_context(ds_id: str):
+    return await run(sources.context, TENANT, ds_id)
+
+
+@router.put("/datasources/{ds_id}/context")
+async def save_context(ds_id: str, b: ContextBody):
+    return await run(sources.save_context, TENANT, ds_id, b.saved, b.base, b.context, b.lose)
+
+
+@router.post("/datasources/{ds_id}/context/form")
+async def context_form(ds_id: str, b: TextBody):
+    """Typed text, for the form. Saves nothing."""
+    return await run(sources.context_form, TENANT, ds_id, b.text)
+
+
+@router.post("/datasources/{ds_id}/context/text")
+async def context_text(ds_id: str, b: FormBody):
+    """The form as text. Saves nothing."""
+    return await run(sources.context_text, TENANT, ds_id, b.base, b.context, b.lose)
+
+
+class DescribeBody(BaseModel):
     runId: str
+    tables: list[str] | None = None
 
 
 @router.post("/datasources/{ds_id}/describe")
-async def describe_source(ds_id: str, b: RunBody):
-    return await run(sources.describe, TENANT, ds_id, run_id=b.runId)
+async def describe_source(ds_id: str, b: DescribeBody):
+    return await run(sources.describe, TENANT, ds_id, b.tables, run_id=b.runId)
 
 
 @router.post("/datasources/{ds_id}/files")

@@ -480,8 +480,7 @@ test("add a CSV file and change a data source", async () => {
   await nav("Data sources");
   await shot("12-sources");
   await page.getByRole("button", { name: /^Settings for .*Shop Visits/ }).click();
-  await page.getByRole("tab", { name: "Business context" }).click();
-  await expect(page.getByLabel("Business context").last()).toContainText("shop_visits");
+  await expect(page.getByRole("button", { name: /^shop_visits/ })).toBeVisible();
   await shot("13-context");
   await page.getByRole("tab", { name: "Answers" }).click();
   await page.getByLabel("Instructions").fill("The week starts on Monday.");
@@ -669,31 +668,30 @@ test("it is clear that questions use only the selected tables", async () => {
   const main = page.getByRole("main"), all = main.getByRole("checkbox", { name: /^All (table|collection)s$/ });
   const settings = async () => { await nav("Data sources"); await page.getByRole("button", { name: /^Settings for .*Sample/ }).click(); };
   await settings();
-  await expect(main.getByRole("heading", { name: "Select tables to ask questions about" })).toBeVisible();
-  await expect(main.getByText("The AI uses only the selected tables to answer your questions. The SQL Editor can still use every table.")).toBeVisible();
-  const count = main.getByText(/^\d+ of \d+ selected$/), save = main.getByRole("button", { name: "Save tables" });
+  await expect(main.getByText("Selected: the AI uses only these")).toBeVisible();
+  const count = main.getByText(/^\d+ of \d+ selected$/), save = main.getByRole("button", { name: "Save changes" });
   const total = Number((await count.textContent())!.split(" ")[2]);
   await expect(count).toHaveText(`${total} of ${total} selected`);
   await all.click();
-  await expect(main.getByText("Questions need at least one table. Select one to save.")).toBeVisible();
+  await expect(main.getByText("Questions need at least one table.", { exact: true })).toBeVisible();
   await expect(save).toBeDisabled();
   await all.click();
   await main.getByRole("checkbox", { name: /products/ }).click();
-  await expect(main.getByText("Not saved yet. Questions use the new selection after you click Save tables.")).toBeVisible();
-  await main.getByRole("heading", { name: "Select tables to ask questions about" }).scrollIntoViewIfNeeded();
+  await expect(main.getByText("Not saved yet. Questions use your changes after you save.")).toBeVisible();
+  await expect(main.getByText("Not selected: only the SQL Editor uses these")).toBeVisible();
   await shot("94-select-tables");
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await shot("95-dark-select-tables");
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await save.click();
-  await expect(page.getByText("Tables saved")).toBeVisible();
+  await expect(page.getByText("Changes saved")).toBeVisible();
   await expect(main.getByText(/^Not saved yet/)).toHaveCount(0);
   // The AI has no answer: it cannot know of the table that is left out, so the app says it.
   await nav("Data sources");
   await page.getByRole("button", { name: "New question about Sample shop" }).click();
   await page.getByRole("textbox").last().fill("help me with the products");
   await page.keyboard.press("Enter");
-  await expect(main.getByText(new RegExp(`^The AI uses ${total - 1} of ${total} tables in .*select it in Settings, under Files\\.$`))).toBeVisible();
+  await expect(main.getByText(new RegExp(`^The AI uses ${total - 1} of ${total} tables in .*select it in Settings, under Tables and context\\.$`))).toBeVisible();
   await shot("96-table-not-selected");
   await main.getByRole("button", { name: "Settings", exact: true }).click();
   await all.click();
@@ -713,7 +711,7 @@ test("it is clear that questions use only the selected tables", async () => {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(main.getByRole("heading", { name: "Select collections to ask questions about" })).toBeVisible();
   await expect(main.getByText("The AI uses only the selected collections to answer your questions. The SQL Editor can still use every collection.")).toBeVisible();
-  await expect(main.getByText("1 of 1 selected")).toBeVisible();
+  await expect(main.getByText("1 of 1 selected", { exact: true })).toBeVisible();
   await all.click();
   await expect(main.getByText("Questions need at least one collection. Select one to continue.")).toBeVisible();
   await expect(main.getByRole("button", { name: "Add data source" })).toBeDisabled();
@@ -731,14 +729,14 @@ test("the settings of a database start with its connection", async () => {
     await page.getByRole("button", { name: "Settings for Shop Visits" }).click();
   };
   await open({}); // files have no connection
-  await expect(tabs).toHaveText(["Files", "Business context", "Answers"]);
-  await expect(chosen).toHaveText("Files");
+  await expect(tabs).toHaveText(["Tables and context", "Answers"]);
+  await expect(chosen).toHaveText("Tables and context");
   await page.route((u) => /\/datasources\/[^/]+$/.test(u.pathname), async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: { ...(await r.json()), ...like } }); });
   const connection = { mode: "fields", host: "db.example.com", port: "5432", database: "shop", username: "ann", defaultSchema: "public", hasPassword: true };
   const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   for (const connector of ["postgres", "mysql", "mariadb", "sqlserver", "mongodb"]) {
     await open({ connector, connection });
-    await expect(tabs).toHaveText(["Connection", connector === "mongodb" ? "Collections" : "Tables", "Business context", "Answers"]);
+    await expect(tabs).toHaveText(["Connection", connector === "mongodb" ? "Collections and context" : "Tables and context", "Answers"]);
     await expect(chosen).toHaveText("Connection");
     if (connector === "postgres") await shot("92-connection-first");
     for (const [w, h] of [[880, 560], size]) {
@@ -753,9 +751,9 @@ test("the settings of a database start with its connection", async () => {
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
   // What needs a change opens at the place for it.
   await open({ connector: "postgres", connection, tables: [] });
-  await expect(chosen).toHaveText("Tables");
+  await expect(chosen).toHaveText("Tables and context");
   await open({ connector: "postgres", connection, status: "Needs attention" });
-  await expect(chosen).toHaveText("Business context");
+  await expect(chosen).toHaveText("Tables and context");
   await open({ connector: "postgres", connection, status: "Needs attention", locked: true });
   await expect(chosen).toHaveText("Connection");
   await page.unrouteAll();
@@ -847,10 +845,11 @@ test("loaded files are a SQL database: edit, make tables, load again, undo", asy
   const mine = page.getByRole("checkbox", { name: /^few/ }); // a table of their own, for questions
   await expect(mine).not.toBeChecked();
   await mine.click();
-  await page.getByRole("button", { name: "Save tables" }).click();
-  await expect(page.getByText("Tables saved")).toBeVisible();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Changes saved")).toBeVisible();
   await expect(mine).toBeChecked();
 
+  await page.getByRole("button", { name: /^Files and Read-only/ }).click();
   await page.getByRole("checkbox", { name: /^Read-only/ }).click();
   await expect(page.getByText("Read-only is on")).toBeVisible();
   await nav("SQL Editor");
@@ -859,7 +858,121 @@ test("loaded files are a SQL database: edit, make tables, load again, undo", asy
   await expect(results.getByRole("alert")).toContainText("Read-only is on for the database Warehouse");
 });
 
-test("describe with AI goes to Business context", async () => {
+test("tables and what they mean, in one place", async () => {
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Settings for Sample shop" }).click();
+  const panel = page.getByRole("tabpanel"), next = page.getByRole("status", { name: "Next step" }), row = (name: string) => panel.getByRole("button", { name: new RegExp(`^${name}`) });
+  const both = async (name: string) => {
+    await shot(name);
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await shot(`${name}-dark`);
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  };
+  const text = async () => (await page.evaluate(async () => { const { url, token } = await window.desktop.engine() as { url: string; token: string }; const h = { Authorization: `Bearer ${token}` };
+    const all = await (await fetch(`${url}/datasources`, { headers: h })).json(); return (await (await fetch(`${url}/datasources/${all.find((s: { name: string }) => s.name === "Sample shop").id}`, { headers: h })).json()).semanticYaml; })) as string;
+  const before = await text();
+  await expect(page.getByText("3 of 3 selected", { exact: true })).toBeVisible();
+  await both("65-tables-and-context");
+
+  // Written in the form, and only there it changes.
+  await row("customers").click();
+  await expect(row("customers")).toHaveAttribute("aria-expanded", "true");
+  await page.getByLabel("What is in this table?").fill("One row per customer.");
+  await page.getByLabel("What city means").fill("Where they live");
+  await both("66-one-table");
+  await page.getByRole("button", { name: "More about city" }).click();
+  await page.getByLabel("What Mumbai means").fill("Head office");
+  await shot("67-more");
+  await expect(page.getByText("Not saved yet. Questions use your changes after you save.")).toBeVisible();
+
+  // Leaving asks.
+  await nav("Quality");
+  await expect(page.getByRole("dialog")).toContainText("Leave without saving?");
+  await page.getByRole("button", { name: "Stay here" }).click();
+  await expect(page.getByLabel("What city means")).toHaveValue("Where they live");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Changes saved")).toBeVisible();
+  const after = await text(), changed = after.split("\n").filter((l) => !before.split("\n").includes(l));
+  expect(changed).toHaveLength(3); // the line of a column with many values is folded
+  expect(changed.join()).toContain("Head office");
+
+  // Unselecting keeps the text, and the focus goes with the table.
+  await page.keyboard.press("Tab");
+  await page.getByRole("checkbox", { name: "customers" }).focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("Descriptions kept")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "customers" })).toBeFocused();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("2 of 3 selected", { exact: true })).toBeVisible();
+  await expect.poll(text).not.toContain("Head office");
+  await both("68-descriptions-kept");
+  await page.getByRole("checkbox", { name: "customers" }).check();
+  await expect(page.getByLabel("What city means")).toHaveValue("Where they live");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(text).toContain("Head office");
+
+  // One table for the AI.
+  await row("products").click();
+  await page.getByRole("button", { name: "Describe this table with AI" }).click();
+  await expect(next).toContainText("The AI");
+
+  // What belongs to no table.
+  await page.getByRole("radio", { name: "Measures and rules" }).click();
+  await page.getByRole("button", { name: "Add a measure" }).click();
+  await page.getByLabel("Name", { exact: true }).last().fill("net sales");
+  await expect(page.getByRole("alert")).toContainText("Say how net sales is calculated.");
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await page.getByLabel("How it is calculated, in SQL").last().fill("sum(order_amount - discount_amount)");
+  await page.getByRole("button", { name: "Add a rule" }).click();
+  await page.keyboard.type("Weeks start on Monday");
+  await both("69-measures");
+
+  // The same as text, with what was not saved, and back.
+  await page.getByRole("radio", { name: "Edit as text" }).click();
+  const code = page.getByLabel("Business context");
+  await expect(code).toBeVisible();
+  await both("70-as-text");
+  await code.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("\n- broken");
+  await page.getByRole("radio", { name: "Tables" }).click();
+  await expect(page.getByRole("alert")).toContainText("YAML does not parse");
+  await expect(code).toBeVisible();
+  await code.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("Home");
+  await page.keyboard.type("# mine ");
+  await page.getByRole("radio", { name: "Tables" }).click();
+  await expect(page.getByText("3 of 3 selected", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(text).toContain("# mine");
+  expect(await text()).toContain("Weeks start on Monday");
+
+  // A hint that came meanwhile is not overwritten.
+  await page.getByRole("radio", { name: "Measures and rules" }).click();
+  await page.getByRole("textbox", { name: "Rule 1" }).fill("Weeks start on Sunday");
+  await page.evaluate(async () => { const { url, token } = await window.desktop.engine() as { url: string; token: string }; const h = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    const all = await (await fetch(`${url}/datasources`, { headers: h })).json(); await fetch(`${url}/datasources/${all.find((s: { name: string }) => s.name === "Sample shop").id}/hints`, { method: "POST", headers: h, body: JSON.stringify({ text: "From elsewhere" }) }); });
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("alert")).toContainText("changed somewhere else");
+  await page.getByRole("button", { name: "Load the newer one" }).click();
+  await expect(page.getByRole("textbox", { name: "Rule 2" })).toHaveValue("From elsewhere");
+
+  // The smallest window.
+  const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(880, 560));
+  await page.getByRole("radio", { name: "Tables" }).click();
+  await row("orders").click();
+  await shot("71-small");
+  expect(await page.evaluate(() => [...document.querySelectorAll("main *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "auto").length)).toBe(0);
+  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), size);
+  // As it was, for the next steps.
+  await page.evaluate(async (yaml) => { const { url, token } = await window.desktop.engine() as { url: string; token: string }; const h = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    const all = await (await fetch(`${url}/datasources`, { headers: h })).json(); await fetch(`${url}/datasources/${all.find((s: { name: string }) => s.name === "Sample shop").id}`, { method: "PATCH", headers: h, body: JSON.stringify({ semanticYaml: yaml }) }); }, before);
+  await nav("New question");
+});
+
+test("describe with AI: stopped, tried again, and seen after a look at another screen", async () => {
   const csv = path.join(userData, "slow_moves.csv");
   writeFileSync(csv, "day,moves\n2026-01-01,12\n2026-01-02,9\n");
   await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, csv);
@@ -874,21 +987,23 @@ test("describe with AI goes to Business context", async () => {
   await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*slow moves/ }).click();
-  const context = page.getByRole("tab", { name: "Business context" });
-  await page.getByRole("button", { name: "Describe tables with AI" }).click();
-  await expect(context).toHaveAttribute("aria-selected", "true", { timeout: 1000 });
-  await expect(page.getByText(/^AI is describing your tables/)).toBeVisible();
+  const context = page.getByRole("tab", { name: "Tables and context" }), next = page.getByRole("status", { name: "Next step" });
+  await expect(next).toContainText("The selected table needs a description.");
+  await expect(next).toContainText("This uses 1 AI request.");
+  await page.getByRole("button", { name: "Describe with AI" }).click();
+  await expect(next).toContainText("AI is describing slow_moves");
   await shot("61-describing");
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByText("Stopped. Nothing was changed.")).toBeVisible();
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Describe with AI" }).click();
   // Another screen, and back: it goes on, once, and the result is there.
   await nav("New question");
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*slow moves/ }).click();
   await expect(context).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByText(/^New descriptions were added and saved/)).toBeVisible();
-  await expect(page.getByLabel("Business context").last()).toContainText("How many were moved.");
+  await expect(next).toContainText("The AI described slow_moves.");
+  await page.getByRole("button", { name: /^slow_moves/ }).click();
+  await expect(page.getByLabel("What moves means")).toHaveValue("How many were moved.");
   expect(asked).toBe(2);
   await shot("62-described");
   // The focus ring is for the Tab key, also when another key follows a mouse click.
@@ -982,7 +1097,7 @@ test("one question about two data sources", async () => {
   await choose("Targets 2026", "Sample shop"); // the next steps start from there
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*Targets 2026/ }).click();
-  await page.getByRole("tab", { name: "Business context" }).click();
+  await page.getByRole("radio", { name: "Measures and rules" }).click();
   await expect(page.getByRole("heading", { name: "Matches with other sources" })).toBeVisible();
   await page.getByRole("button", { name: /Forget the match/ }).scrollIntoViewIfNeeded();
   await shot("55-matches");
@@ -990,6 +1105,119 @@ test("one question about two data sources", async () => {
   await expect(page.getByRole("heading", { name: "Matches with other sources" })).toHaveCount(0);
   await nav("New question"); // starts with one source again
   await expect(page.getByRole("button", { name: "Sample shop", exact: true })).toBeVisible();
+});
+
+test("tables and context of a large database with several schemas", async () => {
+  test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
+  const name = "dm_walk_large";
+  onServer(`drop database if exists ${name} with (force)`, `create database ${name}`);
+  try {
+    inDatabase(name, "create schema finance_reporting_and_planning", "create table a_wide (id int primary key, " + Array.from({ length: 130 }, (_, i) => `c${i} text`).join(", ") + ")",
+      "comment on table a_wide is 'From the database'", ...Array.from({ length: 560 }, (_, i) => `create table ${i % 2 ? "finance_reporting_and_planning." : ""}a_table_with_quite_a_long_name_number_${i} (id int primary key, a_wide_id int references a_wide, x text)`));
+    const url = new URL(process.env.PG_TEST_URL!); url.pathname = `/${name}`;
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await page.getByRole("button", { name: "PostgreSQL" }).click();
+    await page.getByRole("radio", { name: "Connection string" }).click();
+    await page.getByLabel("Connection string", { exact: true }).last().fill(url.toString());
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page.getByRole("checkbox", { name: /number_13 columns/ }).check();
+    await page.getByRole("textbox", { name: "Name" }).fill("Large");
+    await page.getByRole("checkbox", { name: /Let AI describe/ }).uncheck();
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Settings for Large" }).click();
+    await page.getByRole("tab", { name: "Tables and context" }).click();
+    await expect(page.getByText("1 of 561 selected", { exact: true })).toBeVisible();
+    await shot("72-large");
+    // The list stays where it is, so that the next one can be ticked.
+    const box = (n: number) => page.getByRole("checkbox", { name: new RegExp(`number_${n}$`) });
+    await box(40).scrollIntoViewIfNeeded();
+    const place = await box(42).boundingBox();
+    const began = Date.now();
+    await box(40).click();
+    await expect(page.getByText("2 of 561 selected", { exact: true })).toBeVisible();
+    console.log("ticked in ms", Date.now() - began);
+    expect(Math.abs((await box(42).boundingBox())!.y - place!.y)).toBeLessThan(3);
+    await box(42).click();
+    await expect(page.getByText("3 of 561 selected", { exact: true })).toBeVisible();
+    // A wide table: its text from the database is there, and the first columns only.
+    await page.getByLabel("Find a table").fill("a_wide");
+    await page.getByRole("checkbox", { name: "a_wide", exact: true }).click();
+    await expect(page.getByLabel("What is in this table?")).toHaveValue("From the database");
+    await expect(page.getByLabel(/^What c\d+ means$/)).toHaveCount(19);
+    await page.getByRole("button", { name: "Show all 131 columns" }).click();
+    await expect(page.getByLabel(/^What c\d+ means$/)).toHaveCount(130);
+    const typed = Date.now();
+    await page.getByLabel("What c129 means").pressSequentially("The last one of them");
+    console.log("20 letters in ms", Date.now() - typed);
+    await page.getByLabel("Find a table").fill("");
+    await shot("73-large-open");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Changes saved")).toBeVisible();
+    // The foreign keys of the tables that were there before now lead to it.
+    await page.getByRole("radio", { name: "Edit as text" }).click();
+    await page.getByLabel("Find a table").waitFor({ state: "detached" });
+    await expect(page.getByLabel("Business context")).toContainText("joins: a_wide.id");
+    await page.getByRole("radio", { name: "Tables" }).click();
+    // All of them: it asks, and more than the most is refused in words.
+    await page.getByRole("checkbox", { name: "All tables" }).click();
+    await expect(page.getByRole("dialog")).toContainText("Select 561 tables?");
+    await page.getByRole("dialog").getByRole("button", { name: "Select 561 tables" }).click();
+    await expect(page.getByText("Select at most 500 tables.")).toBeVisible();
+    await expect(page.getByRole("status", { name: "Next step" })).toContainText("This uses 15 AI requests.");
+    await page.getByRole("button", { name: "Discard" }).click();
+    // More than one request goes out one after the other.
+    await page.getByLabel("Find a table").fill("number_1");
+    await page.getByRole("checkbox", { name: "All tables" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Select/ }).click();
+    let asked = 0;
+    page.on("request", (r) => { if (r.url().endsWith("/describe") && r.method() === "POST") asked++; });
+    const saving = Date.now();
+    await page.getByRole("button", { name: "Save and describe with AI" }).click();
+    await expect(page.getByRole("status", { name: "Next step" })).toContainText(/The AI described .* more/, { timeout: 40_000 });
+    console.log("saved and described in ms", Date.now() - saving, "requests", asked);
+    expect(asked).toBe(3);
+    await shot("74-large-described");
+    await page.getByRole("main").getByRole("button", { name: "More", exact: true }).first().click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
+    await expect(page.getByRole("button", { name: /Large/ })).toHaveCount(0);
+  } finally { onServer(`drop database if exists ${name} with (force)`); }
+});
+
+test("collections and context: fields inside fields", async () => {
+  test.skip(!process.env.MONGO_WALK_URL, "set MONGO_WALK_URL, a database with the collection orders and its field customer.name, to run it");
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: "MongoDB" }).click();
+  await page.getByRole("radio", { name: "Connection string" }).click();
+  await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.MONGO_WALK_URL!);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("checkbox", { name: /orders/ }).check();
+  await page.getByRole("textbox", { name: "Name" }).fill("Documents");
+  await page.getByRole("checkbox", { name: /Let AI describe/ }).uncheck();
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Settings for Documents" }).click();
+  await page.getByRole("tab", { name: "Collections and context" }).click();
+  await page.getByRole("button", { name: /^orders/ }).click();
+  await expect(page.getByText(/^5 fields/)).toBeVisible();
+  const inner = page.getByLabel("What customer.name means");
+  await inner.fill("Who ordered");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Changes saved")).toBeVisible();
+  await expect(inner).toHaveValue("Who ordered");
+  await inner.scrollIntoViewIfNeeded();
+  await shot("75-collections");
+  await page.getByRole("radio", { name: "Edit as text" }).click();
+  await expect(page.getByLabel("Business context")).toContainText("Who ordered");
+  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
+  await expect(page.getByRole("button", { name: /Documents/ })).toHaveCount(0);
 });
 
 test("a real PostgreSQL database", async () => {
@@ -1005,24 +1233,22 @@ test("a real PostgreSQL database", async () => {
   await shot("17-choose-tables");
   await page.getByRole("button", { name: "Add data source" }).click();
   await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
-  // From the Tables tab, with a table choice that is not saved yet: it is saved first.
+  // With a table choice that is not saved yet: it is saved first.
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*Test database/ }).click();
-  await page.getByRole("tab", { name: "Tables" }).click();
+  await page.getByRole("tab", { name: "Tables and context" }).click();
   const [count, first] = [page.getByText(/^\d+ of \d+ selected$/), page.getByRole("tabpanel").getByRole("checkbox").nth(1)];
-  const before = await count.textContent();
+  const before = await count.textContent(), table = await first.getAttribute("aria-label");
   await first.click();
   await expect(count).not.toHaveText(before!);
   const left = await count.textContent();
-  await page.getByRole("button", { name: "Describe with AI" }).click();
-  await expect(page.getByRole("tab", { name: "Business context" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tabpanel").getByRole("status")).toContainText(/description|nothing to add/);
-  await shot("64-described-tables");
-  await page.getByRole("tab", { name: "Tables" }).click();
+  await page.getByRole("button", { name: "Save and describe with AI" }).click();
+  await expect(page.getByRole("status", { name: "Next step" })).toContainText(/The AI described|nothing to add/);
   await expect(count).toHaveText(left!);
-  await first.click();
-  await page.getByRole("button", { name: "Save tables" }).click();
-  await expect(page.getByText("Tables saved")).toBeVisible();
+  await shot("64-described-tables");
+  await page.getByRole("checkbox", { name: table!, exact: true }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Changes saved")).toBeVisible();
   await nav("SQL Editor");
   await page.getByRole("button", { name: "New query" }).click();
   if (await page.getByRole("main").getByRole("button", { name: "Sample shop" }).count()) await choose("Sample shop", "Test database"); // a new tab stays on the data of the last one
@@ -1107,7 +1333,7 @@ test("another database for the same source: choose its tables, refresh them, and
     await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
     await nav("Data sources");
     await page.getByRole("button", { name: /^Settings for .*Moving/ }).click();
-    await page.getByRole("tab", { name: "Business context" }).click();
+    await page.getByRole("tab", { name: "Tables and context" }).click();
     await expect(page.getByRole("tabpanel")).toContainText("One row per customer."); // the AI wrote it when the source was added
     // A tab with rows and SQL that is not saved.
     await page.getByRole("button", { name: "SQL Editor", exact: true }).last().click();
@@ -1129,26 +1355,30 @@ test("another database for the same source: choose its tables, refresh them, and
     await expect(asks).toContainText("Not used there: the descriptions of");
     await both("80-change-database");
     await asks.getByRole("button", { name: "Change the database" }).click();
-    await expect(page.getByRole("tab", { name: "Tables" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("alert")).toContainText("You changed the database to dm_walk_clinic. Select tables");
-    await expect(page.getByText("0 of 2 selected")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Tables and context" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("status", { name: "Next step" })).toContainText("Connected to dm_walk_clinic.");
+    await expect(page.getByRole("status", { name: "Next step" })).toContainText("Select the tables you want to ask about.");
+    await expect(page.getByText("0 of 2 selected", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "New question", exact: true }).last()).toBeDisabled();
     await both("81-choose-again");
     await page.getByRole("checkbox", { name: "All tables" }).check();
-    await page.getByRole("button", { name: "Save tables" }).click();
+    await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByRole("alert")).toHaveCount(0);
 
     // Refresh: what is new and gone.
     inDatabase(names[1], "create table doctors (id int primary key)", "drop table visits", "alter table patients add city text");
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    const said = page.getByRole("tabpanel").getByRole("status");
+    const said = page.getByRole("status", { name: "Next step" });
     await expect(said).toContainText("New: public.doctors.");
     await expect(said).toContainText("Gone: public.visits.");
     await expect(said).toContainText("public.patients: new column city.");
-    await expect(page.getByText("New, not described yet")).toHaveCount(1);
-    await expect(page.getByText("1 of 2 selected")).toBeVisible();
+    await expect(page.getByText("New", { exact: true })).toHaveCount(1);
+    await expect(said).toContainText("visits is no longer in the database.");
+    await expect(page.getByRole("alert")).toHaveCount(0); // said once
     await both("82-refresh");
-    await page.getByRole("button", { name: "Save tables" }).click();
+    await said.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByText("1 of 2 selected", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByRole("alert")).toHaveCount(0);
 
     // The tab in the SQL Editor: its text stays, the rows of the old database do not, and it says where it runs.
@@ -1159,9 +1389,9 @@ test("another database for the same source: choose its tables, refresh them, and
     await both("83-editor-after-change");
 
     await change(names[0]);
-    await expect(page.getByRole("tab", { name: "Tables" })).toHaveAttribute("aria-selected", "true"); // nothing was written there, so nothing is asked
+    await expect(page.getByRole("tab", { name: "Tables and context" })).toHaveAttribute("aria-selected", "true"); // nothing was written there, so nothing is asked
     await expect(said).toContainText("2 tables and what was written about them came back");
-    await expect(page.getByText("2 of 2 selected")).toBeVisible();
+    await expect(page.getByText("2 of 2 selected", { exact: true })).toBeVisible();
     await both("84-back-again");
     await page.getByRole("main").getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();

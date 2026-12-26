@@ -64,7 +64,8 @@ create table if not exists suggestion (datasource_id text primary key, version t
 create table if not exists answer (chat text not null, id text not null, others text not null, question text not null, sql text, status text not null,
   repairs integer not null, error text, model text, vote integer, reason text, note text, created_at text not null, resolved_at text, primary key (chat, id));
 create table if not exists verified_test (source text not null, question text not null, sql text not null, result text not null, primary key (source, question));
-create table if not exists source_place (datasource_id text not null, place text not null, seen text, semantic_yaml text not null default '', primary key (datasource_id, place));"""
+create table if not exists source_place (datasource_id text not null, place text not null, seen text, semantic_yaml text not null default '', primary key (datasource_id, place));
+create table if not exists unselected_text (datasource_id text not null, place text not null, semantic_yaml text not null, primary key (datasource_id, place));"""
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

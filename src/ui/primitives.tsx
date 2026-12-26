@@ -68,12 +68,12 @@ export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLS
   </span>
 );
 
-export function Checkbox({ checked, onChange, children, label, some }: { checked: boolean; onChange: (v: boolean) => void; children?: ReactNode; label?: string; some?: boolean }) {
+export function Checkbox({ checked, onChange, children, label, some, disabled }: { checked: boolean; onChange: (v: boolean) => void; children?: ReactNode; label?: string; some?: boolean; disabled?: boolean }) {
   return (
     <label className="flex items-start gap-2.5">
       <span className="relative mt-0.5 grid size-4 shrink-0 place-items-center">
-        <input type="checkbox" checked={checked} aria-label={label} onChange={(e) => onChange(e.target.checked)} ref={(el) => { if (el) el.indeterminate = !!some && !checked; }}
-          className="peer size-4 appearance-none rounded border border-strong bg-panel transition-colors checked:border-accent checked:bg-accent indeterminate:border-accent indeterminate:bg-accent" />
+        <input type="checkbox" checked={checked} disabled={disabled} aria-label={label} onChange={(e) => onChange(e.target.checked)} ref={(el) => { if (el) el.indeterminate = !!some && !checked; }}
+          className="peer size-4 appearance-none rounded border border-strong bg-panel transition-colors disabled:opacity-50 checked:border-accent checked:bg-accent indeterminate:border-accent indeterminate:bg-accent" />
         {checked ? <Check className="pointer-events-none absolute size-3 text-on-accent" strokeWidth={3} />
           : some && <span className="pointer-events-none absolute h-0.5 w-2 rounded bg-on-accent" />}
       </span>

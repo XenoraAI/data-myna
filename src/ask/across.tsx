@@ -40,7 +40,7 @@ export function ConfirmMatch({ r, can, onDone }: { r: Result; can: boolean; onDo
     <form className="max-w-[680px] space-y-4 rounded-xl border p-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { for (const m of matches) await api.confirmMatch(m); onDone(); }); }}>
       <div>
         <p className="font-medium">Do these columns hold the same thing?</p>
-        <p className="text-muted">Rows are put together where these values are equal. You are asked once; the answer is kept in the Business context of both sources. Nothing was read yet.</p>
+        <p className="text-muted">Rows are put together where these values are equal. You are asked once; the answer is kept in the settings of both sources, under Measures and rules. Nothing was read yet.</p>
       </div>
       {matches.map((m, i) => (
         <div key={i} className="flex items-end gap-2">

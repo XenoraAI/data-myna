@@ -4,11 +4,29 @@ import { createSavedStore, createStore } from "./store";
 export type View =
   | { name: "ask"; chat: string | null; /** The answer to show. */ at?: string }
   | { name: "editor" }
-  | { name: "sources"; id?: string; add?: boolean }
+  | { name: "sources"; id?: string; add?: boolean; /** What to open in it. */ part?: "tables" }
   | { name: "quality"; tab?: "attention" | "verified" }
   | { name: "settings"; tab?: "ai" | "general" };
 
-export const view = createStore<View>({ name: "ask", chat: null });
+const shown = createStore<View>({ name: "ask", chat: null });
+/** Set by a screen with changes that are not saved: what throws them away. */
+let discard: (() => void) | null = null;
+export const setUnsaved = (d: typeof discard) => { discard = d; };
+/** Where the person wants to go, while they are asked about their changes. */
+export const leaving = createStore<{ go: () => void } | null>(null);
+/** Does it at once, or asks first when something is not saved. */
+export function ifSaved(go: () => void) {
+  if (discard) leaving.set({ go });
+  else go();
+}
+export function leaveNow() {
+  const to = leaving.get();
+  discard?.();
+  discard = null;
+  leaving.set(null);
+  to?.go();
+}
+export const view = { ...shown, set: (next: View) => ifSaved(() => shown.set(next)) };
 export const sources = createStore<Datasource[] | null>(null); // null: still loading
 export const chats = createStore<Chat[]>([]);
 export const ai = createStore<AiSettings | null>(null);
@@ -37,8 +55,10 @@ export const loadAi = async () => ai.set(await api.settings());
 
 /** `chat`: the chat the query comes from, so that the editor can lead back to it. */
 export function openInEditor(source: string, sql: string, chat?: string) {
-  newQuery.set({ n: newQuery.get().n + 1, sql, source, chat });
-  view.set({ name: "editor" });
+  ifSaved(() => {
+    newQuery.set({ n: newQuery.get().n + 1, sql, source, chat });
+    view.set({ name: "editor" });
+  });
 }
 
 // ── short messages at the top of the window ──

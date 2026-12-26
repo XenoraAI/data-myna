@@ -9,7 +9,7 @@ import { ConnectionForm, TestSteps, userMissing } from "./connection-form";
 import { DatabasePicker, inDatabase, listDatabases, type Choice } from "./database-picker";
 import { FilePicker, filesReady, toItems } from "./file-picker";
 import { emptyConnection, KindMark, kindName, KINDS } from "./kinds";
-import { nounOf, purpose, TablePicker } from "./table-picker";
+import { MANY, MOST, nounOf, purpose, TablePicker } from "./table-picker";
 
 const settings = () => ({ currency: defaultCurrency(), answers: { llmConfigId: null } });
 
@@ -54,7 +54,7 @@ export function AddSource() {
     setChoice(c);
     setTables(s.tables);
     // Small databases: everything. Large ones: the person picks, because the AI reads a description of every chosen table.
-    setChosen(new Set(s.tables.length <= 60 ? s.tables.map((t) => t.id) : []));
+    setChosen(new Set(s.tables.length <= MANY ? s.tables.map((t) => t.id) : []));
     setName((n) => (n && n !== choice.database ? n : c.database || kindName(kind!)));
   };
   const finish = (create: () => Promise<{ id: string; enrichError?: string | null }>) => run(async () => {
@@ -63,7 +63,8 @@ export function AddSource() {
     currentSource.set(made.id);
     newQuery.set({ n: newQuery.get().n + 1, sql: "", source: made.id }); // the SQL Editor opens on it next time, not on the last tab
     toast(made.enrichError ? "Connected, but the AI descriptions failed" : "Data source added", !!made.enrichError);
-    view.set(hasAi ? { name: "ask", chat: null } : { name: "sources" }); // the list offers the SQL Editor and the settings
+    if (made.enrichError) view.set({ name: "sources", id: made.id, part: "tables" }); // it offers to describe them again
+    else view.set(hasAi ? { name: "ask", chat: null } : { name: "sources" }); // the list offers the SQL Editor and the settings
   });
 
   const nav = <button type="button" onClick={back} disabled={busy} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted hover:bg-hover hover:text-ink"><ArrowLeft className="size-4" />{kind ? "Back" : "Data sources"}</button>;
@@ -114,8 +115,8 @@ export function AddSource() {
     return (
       <Page back={nav} {...purpose(nounOf(kind))}>
         <TablePicker noun={nounOf(kind)} tables={tables} chosen={chosen} onChange={setChosen} />
-        <p aria-live="polite" className="mt-3 text-warn">{!chosen.size ? `Questions need at least one ${nounOf(kind)}. Select one to continue.` : chosen.size > 500 && `Select at most 500 ${nounOf(kind)}s.`}</p>
-        {last(chosen.size > 0 && chosen.size <= 500, () => api.createSource({ name: name.trim(), connector: kind, connection: at(choice), tables: [...chosen], enrich: enrich && hasAi, settings: settings() }))}
+        <p aria-live="polite" className="mt-3 text-warn">{!chosen.size ? `Questions need at least one ${nounOf(kind)}. Select one to continue.` : chosen.size > MOST && `Select at most ${MOST} ${nounOf(kind)}s.`}</p>
+        {last(chosen.size > 0 && chosen.size <= MOST, () => api.createSource({ name: name.trim(), connector: kind, connection: at(choice), tables: [...chosen], enrich: enrich && hasAi, settings: settings() }))}
       </Page>
     );
   }
