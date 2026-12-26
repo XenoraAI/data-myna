@@ -261,6 +261,10 @@ class SqlAdapter(DatabaseAdapter):
         db = self.database or (c.mode == "uri" and c.chosen_database)
         return (*out[:2], db, *out[3:]) if db else out
 
+    def place(self) -> str:
+        host, port, db = self.target()[:3]
+        return f"{host.lower()}:{port}/{db}/{self.default_schema()}"
+
     def nameless(self) -> bool:
         return not self.target()[2]
 

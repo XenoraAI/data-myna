@@ -33,6 +33,11 @@ export interface Datasource {
   enrichError?: string | null;
 }
 
+/** A saved connection that leads to another database. `stayed`: the tables that both have and that stay selected; `back`: those from the last time it was connected to this one. */
+export interface Moved { database: string; stayed: number; back: number }
+/** What is different since the tables were last read. */
+export interface Changes { new: string[]; gone: string[]; columns: { table: string; new: string[]; gone: string[] }[] }
+
 /** What "Describe with AI" added, already saved. complete: nothing is left without a description. */
 export interface Described extends DatasourceDetail { described: { table: string; itself: boolean; columns: string[] }[]; complete: boolean }
 
@@ -177,12 +182,12 @@ export const api = {
     call<Datasource>("POST", "/datasources", b),
   createFromFiles: (b: { name: string; items: FileItem[]; enrich: boolean; settings: Settings }) => call<Datasource>("POST", "/datasources/files", b),
   createSample: () => call<Datasource>("POST", "/datasources/sample"),
-  updateSource: (id: string, b: { name?: string; connection?: Partial<Connection>; tables?: string[]; enrich?: boolean; semanticYaml?: string; settings?: Settings }) =>
-    call<DatasourceDetail>("PATCH", ds(id), b),
+  updateSource: (id: string, b: { name?: string; connection?: Partial<Connection>; tables?: string[]; enrich?: boolean; semanticYaml?: string; settings?: Settings; /** The person agreed that another database does not use everything that was written. Without it the engine asks: LEAVES_TEXT. */ leave?: boolean }) =>
+    call<DatasourceDetail & { moved: Moved | null }>("PATCH", ds(id), b),
   describe: (id: string, runId: string) => call<Described>("POST", `${ds(id)}/describe`, { runId }),
   updateFiles: (id: string, b: { items?: FileItem[]; remove?: string[]; enrich?: boolean; lose?: string[] }) => call<DatasourceDetail>("POST", `${ds(id)}/files`, b),
   /** `lose`: the tables whose changes from the SQL Editor the person agreed to lose. Without it the engine asks: WOULD_LOSE. */
-  refreshSource: (id: string, lose: string[] = []) => call<DatasourceDetail>("POST", `${ds(id)}/refresh`, { lose }),
+  refreshSource: (id: string, lose: string[] = []) => call<DatasourceDetail & { changes?: Changes }>("POST", `${ds(id)}/refresh`, { lose }),
   undoLoad: (id: string, lose: string[]) => call<DatasourceDetail>("POST", `${ds(id)}/undo-load`, { lose }),
   deleteSource: (id: string) => call<void>("DELETE", ds(id)),
   previewFile: (path: string, taken: string[], delimiter?: string, encoding?: string) =>

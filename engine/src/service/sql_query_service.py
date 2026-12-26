@@ -11,8 +11,12 @@
 
 Routers call this; it never touches HTTP."""
 import hashlib
+import re
 import time
 from contextlib import contextmanager
+
+import sqlglot
+from sqlglot import exp
 
 from adapters import get_adapter, structure
 from adapters.mongo import guard as mongo_guard
@@ -72,6 +76,34 @@ def checked(ctx: SemanticContext, adapter: DatabaseAdapter, safe: str) -> person
 def may_send(ctx: SemanticContext, history: list[dict]) -> list[dict]:
     """Earlier turns, without queries that name a column the AI may not know (it was excluded later, say)."""
     return [{**t, "sql": None} if ctx.personal and ctx.personal.mentions(t.get("sql")) else t for t in history]
+
+
+def guarded(query, allowed: set[str], default_schema: str, dialect: str, max_rows: int = config.SQL_MAX_ROWS) -> str:
+    return sql_guard.validate(query, allowed, default_schema, max_rows, dialect) if dialect else mongo_guard(query, allowed, default_schema)
+
+
+def fits(ctx: SemanticContext, dialect: str, query) -> bool:
+    """Whether an earlier query uses only tables that are selected now, and columns that exist. The selection may have
+    changed, or the whole database. ponytail: columns by name, whatever their table."""
+    known = {c.name.lower().split(".")[0] for t in ctx.live if t.id in ctx.allowed or t.id.lower() in ctx.allowed for c in t.columns}
+    try:
+        safe = guarded(query, ctx.allowed, ctx.default_schema, dialect)
+        if not dialect:
+            made = {k.lower() for k in re.findall(r'"([^"$][^".]*)[^"]*":', safe)}
+            return {f.lower() for f in re.findall(r'"\$([^"$.]+)[^"]*"(?!:)', safe)} <= known | made | {"_id"}
+        tree = sqlglot.parse_one(safe, read=dialect)
+        made = {a.alias.lower() for a in tree.find_all(exp.Alias)} | {c.name.lower() for a in tree.find_all(exp.TableAlias) for c in a.args.get("columns") or ()}
+        return {c.name.lower() for c in tree.find_all(exp.Column)} - {"", "*"} <= known | made
+    except Exception:  # what cannot be read is no example
+        return False
+
+
+def usable(ctx: SemanticContext, dialect: str, history: list[dict]) -> list[dict]:
+    return [t if not t.get("sql") or fits(ctx, dialect, t["sql"]) else {**t, "sql": None} for t in may_send(ctx, history)]
+
+
+NO_TABLES = "Questions are paused: no tables are selected for this data source."
+WHERE = "Select them in Data sources, in the settings of this one."
 
 
 def told(e: Exception, ctx: SemanticContext | None, query) -> str:
@@ -159,13 +191,17 @@ class SqlQueryService:
     def get_semantic_layer(adapter: DatabaseAdapter, yaml_text: str, cache_key: str | None = None) -> SemanticContext:
         live = live_schema(adapter, cache_key)
         ds = adapter.default_schema()
-        cat = catalog.parse(yaml_text)
+        if not yaml_text or not (cat := catalog.present(catalog.parse(yaml_text), live, ds))["tables"]:
+            raise ConnectorError("NO_TABLES", NO_TABLES, WHERE)
         p = marked(cache_key, live, yaml_text, lambda: personal.marks(
             cat, live, ds, lambda: _or_nothing(adapter, structure.views, {}), adapter.sqlglot_dialect,
             lambda: {r["name"] for r in _or_nothing(adapter, structure.routines, [])} if adapter.sqlglot_dialect else set()))
         cat = personal.with_marks(cat, p)
-        return SemanticContext(personal=p, catalog=cat, live=live, default_schema=ds, allowed=allowed_tables(adapter, cat),
-                               schema_text=catalog.render(cat, live, ds), glossary_text=catalog.glossary(cat))
+        ctx = SemanticContext(personal=p, catalog=cat, live=live, default_schema=ds, allowed=allowed_tables(adapter, cat),
+                              schema_text=catalog.render(cat, live, ds), glossary_text=catalog.glossary(cat))
+        if cat.get("verified_queries"):  # one on a table that is not selected, or on what is gone, is no example
+            ctx.catalog = {**cat, "verified_queries": [v for v in verified_of(cat) if fits(ctx, adapter.sqlglot_dialect, v["sql"])]}
+        return ctx
 
     # ── SQL check (shared by the wizard and saved sources) ───────────────
 
@@ -210,7 +246,7 @@ class SqlQueryService:
         if not adapter.supports_nl_sql:
             raise ConnectorError("UNSUPPORTED", f"Questions over {adapter.dialect_name} are coming next. Use Check query for now.")
         if not ds.semantic_yaml:
-            raise ConnectorError("NO_SEMANTIC", "Add a semantic layer first.")
+            raise ConnectorError("NO_TABLES", NO_TABLES, WHERE)
         return ds, adapter
 
     def validate(self, tenant_id: str, ds_id: str, query: str, execute: bool = False, max_rows: int = 100,
@@ -218,8 +254,9 @@ class SqlQueryService:
         """Guard + EXPLAIN (or run) a hand-written query against the saved source's semantic layer."""
         ds = self.get_database(tenant_id, ds_id)
         adapter = self.get_connection(ds.connector, ds.connection)
-        allowed = (allowed_tables(adapter, catalog.parse(ds.semantic_yaml)) if ds.semantic_yaml
-                   else set(ds.tables) or None)
+        if not ds.semantic_yaml:
+            raise ConnectorError("NO_TABLES", NO_TABLES, WHERE)
+        allowed = allowed_tables(adapter, catalog.parse(ds.semantic_yaml))
         with self.watch(ds):
             res = self.check_sql(adapter, query, allowed, execute, max_rows)
         if execute:
@@ -254,7 +291,7 @@ class SqlQueryService:
         """fresh: ask the AI, also when it answered this before."""
         t0 = time.perf_counter()
         max_rows, timeout_ms = limits(ds)
-        messages = self.generator.start(ctx, adapter.dialect_name, ds.instructions, question, may_send(ctx, history))
+        messages = self.generator.start(ctx, adapter.dialect_name, ds.instructions, question, usable(ctx, adapter.sqlglot_dialect, history))
         key = self.generator.cache_key(tenant_id, ds.id, messages, llm_config_id(ds.settings))
         result: dict = {"question": question, "status": "failed", "attempts": [], "model": llm_config_id(ds.settings)}
 

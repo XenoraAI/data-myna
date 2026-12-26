@@ -2,7 +2,7 @@ import { APP_NAME } from "@/lib/name";
 import { ArrowLeft, FileSpreadsheet, MoreHorizontal, Pencil, RefreshCw, Undo2, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { YamlEditor } from "@/editor/code";
-import { api, toError, type ApiError, type Connection, type DatasourceDetail, type FilePreview, type Schema, type TestResult } from "@/lib/api";
+import { api, toError, type ApiError, type Changes, type Connection, type DatasourceDetail, type FilePreview, type Moved, type Schema, type TestResult } from "@/lib/api";
 import { CURRENCIES } from "@/lib/nlsql/format";
 import { cannotChange, isReadOnly, TurnOffReadOnly } from "@/editor/confirm-changes";
 import { ai, goneName, keys, loadSources, modelGone, toast, toastError, view } from "@/lib/state";
@@ -18,40 +18,72 @@ import { openings } from "./openings";
 import { nounOf, purpose, TablePicker } from "./table-picker";
 
 type Tabs = "data" | "context" | "connection" | "answers";
-interface Props { s: DatasourceDetail; done: (s: DatasourceDetail, text?: string) => void; /** Goes to Business context, where the descriptions appear. Not a second time while it runs. */ describe: () => void; describing: boolean }
+interface Props { s: DatasourceDetail; done: (s: DatasourceDetail, text?: string) => void; /** Goes to Business context, where the descriptions appear. Not a second time while it runs. */ describe: () => void; describing: boolean; /** Databases: reads the list of tables again. */ refresh: () => void; refreshing: boolean; news?: News }
+/** What a saved connection or a refresh changed. It stays until the page is left. */
+interface News { moved?: Moved | null; changes?: Changes }
 
 const saved = (s: DatasourceDetail, text: string) => (s.enrichError ? `${text}, but the AI descriptions failed: ${s.enrichError}` : text);
 
-function Tables({ s, done, describe, describing }: Props) {
+function WhatChanged({ news: { moved, changes }, noun }: { news: News; noun: string }) {
+  const some = (n: number) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  const lines: string[] = [];
+  if (moved) {
+    lines.push(`Connected to ${moved.database}. Its ${noun}s were read just now.`);
+    if (moved.back) lines.push(`${some(moved.back)} and what was written about ${moved.back === 1 ? "it" : "them"} came back from the last time.`);
+    if (moved.stayed) lines.push(`${some(moved.stayed)} ${moved.stayed === 1 ? "is" : "are"} in both databases with the same columns, so ${moved.stayed === 1 ? "it stays" : "they stay"} selected, with ${moved.stayed === 1 ? "its" : "their"} descriptions.`);
+    lines.push(moved.back || moved.stayed ? `Check which ${noun}s are selected. New ones have no description yet.` : `Select the ${noun}s to ask about, then describe them.`);
+  }
+  if (changes) {
+    if (changes.new.length) lines.push(`New: ${changes.new.join(", ")}.`);
+    if (changes.gone.length) lines.push(`Gone: ${changes.gone.join(", ")}.`);
+    for (const c of changes.columns) lines.push(`${c.table}: ${[c.new.length && `new column ${c.new.join(", ")}`, c.gone.length && `no longer has ${c.gone.join(", ")}`].filter(Boolean).join("; ")}.`);
+    if (!lines.length) lines.push("Nothing changed since the last time.");
+  }
+  if (!lines.length) return null;
+  return <div role="status" className="selectable max-h-40 space-y-1 overflow-y-auto rounded-xl border px-4 py-3">{lines.map((l) => <p key={l} className="wrap-anywhere">{l}</p>)}</div>;
+}
+
+function Tables({ s, done, describe, describing, refresh, refreshing, news }: Props) {
   const [schema, setSchema] = useState<Schema>();
   const [failed, setFailed] = useState<ApiError>();
   const [chosen, setChosen] = useState(new Set(s.tables));
   const { busy, error, run } = useAction();
   const files = s.connector === "files", noun = nounOf(s.connector);
-  useEffect(() => { api.schema(s.id).then(setSchema, (e) => setFailed(toError(e))); }, [s.id, s.updatedAt]);
-  if (failed) return <ErrorNote error={failed} />;
+  useEffect(() => { api.schema(s.id).then((now) => {
+    setSchema(now); setFailed(undefined);
+    setChosen((c) => new Set([...c].filter((id) => now.tables.some((t) => t.id === id)))); // a table that is gone can't stay selected
+  }, (e) => setFailed(toError(e))); }, [s.id, s.updatedAt]);
+  if (failed) return <ErrorNote error={failed}>{!files && <Button small busy={refreshing} onClick={refresh}>Refresh</Button>}</ErrorNote>;
   if (!schema) return <Spinner label={`Reading the ${noun}s`} />;
   const changed = chosen.size !== s.tables.length || s.tables.some((t) => !chosen.has(t));
   const save = () => run(async () => done(await api.updateSource(s.id, { tables: [...chosen], enrich: false }), noun === "table" ? "Tables saved" : "Collections saved"));
   return (
     <div className="space-y-4">
-      <div className="space-y-1">
-        <h2 className="font-medium">{purpose(noun).title}</h2>
-        <p className="text-muted">{purpose(noun).text}{files && " Tables and views that you make there are listed here too."}</p>
+      <div className="flex items-start gap-4">
+        <div className="flex-1 space-y-1">
+          <h2 className="font-medium">{purpose(noun).title}</h2>
+          <p className="text-muted">{purpose(noun).text}{files && " Tables and views that you make there are listed here too."}</p>
+        </div>
+        {!files && <div className="shrink-0 space-y-1 text-right">
+          <Button icon={RefreshCw} busy={refreshing} disabled={busy || describing} title={`Read the list of ${noun}s from the database again`} onClick={refresh}>Refresh</Button>
+          {s.lastSyncedAt && <p className="text-xs text-muted">Last read {new Date(s.lastSyncedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>}
+        </div>}
       </div>
-      <TablePicker noun={noun} tables={schema.tables} chosen={chosen} onChange={setChosen} />
+      {news && !refreshing && <WhatChanged news={news} noun={noun} />}
+      <TablePicker noun={noun} tables={schema.tables} chosen={chosen} added={news?.changes?.new} onChange={setChosen} />
       {error && <ErrorNote error={error} />}
       <div className="flex items-center gap-2">
         <Button variant="primary" busy={busy} disabled={!changed || !chosen.size || describing} onClick={save}>Save {noun}s</Button>
         {!files && <Button icon={Sparkles} disabled={busy || !chosen.size} onClick={async () => { if (describing || !changed || await save()) describe(); }}>{describing ? "Describing…" : "Describe with AI"}</Button>}
-        <span className="text-xs text-muted">{s.semanticCoverage}% described</span>
+        <span className="text-xs text-muted">{s.tables.length ? `${s.semanticCoverage}% described. ` : ""}{s.semanticCoverage < 100 && "Questions work without descriptions, but answers are better with them."}</span>
       </div>
       <p aria-live="polite" className="text-warn">{!chosen.size ? `Questions need at least one ${noun}. Select one to save.` : changed && `Not saved yet. Questions use the new selection after you click Save ${noun}s.`}</p>
     </div>
   );
 }
 
-function Files({ s, done, describe, describing }: Props) {
+function Files(props: Props) {
+  const { s, done, describe, describing } = props;
   const [items, setItems] = useState<FilePreview[]>([]);
   const [removing, setRemoving] = useState<string>();
   const { busy, error, run } = useAction();
@@ -85,7 +117,7 @@ function Files({ s, done, describe, describing }: Props) {
         </div>
       </section>
       <section className="space-y-3 border-t pt-5">
-        <Tables key={s.updatedAt} s={s} done={done} describe={describe} describing={describing} />
+        <Tables key={s.updatedAt} {...props} news={undefined} />
       </section>
       <ReadOnly s={s} done={done} />
       {dialog}
@@ -190,22 +222,35 @@ function ReadOnly({ s, done }: Pick<Props, "s" | "done">) {
   );
 }
 
-function ConnectionTab({ s, done }: Props) {
+function ConnectionTab({ s, done, onMoved }: Props & { onMoved: (m: Moved) => void }) {
+  const [leaving, setLeaving] = useState<ApiError>();
   const [c, setC] = useState<Connection>(() => ({ ...emptyConnection(s.connector), ...s.connection, password: "", uri: "", clientCert: "" }));
   const [test, setTest] = useState<TestResult>();
   const [tried, setTried] = useState(false);
   const { busy, error, run: act } = useAction();
   const run = async (fn: () => Promise<unknown>) => { setTried(true); if (!userMissing(s.connector, c)) await act(fn); };
+  const save = async (leave = false) => {
+    setTest(undefined);
+    try {
+      const now = await api.updateSource(s.id, { connection: c, leave });
+      done(now, "Connection saved");
+      if (now.moved) onMoved(now.moved);
+    } catch (e) {
+      if (toError(e).code !== "LEAVES_TEXT" || leave) throw e;
+      setLeaving(toError(e));
+    }
+  };
   return (
-    <div className="max-w-[560px] space-y-6"><form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void run(async () => { setTest(undefined); done(await api.updateSource(s.id, { connection: c }), "Connection saved"); }); }}>
+    <div className="max-w-[560px] space-y-6"><form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void run(save); }}>
       <ConnectionForm kind={s.connector} value={c} onChange={setC} saved={s.id} tried={tried} />
       {test && <TestSteps result={test} />}
       {error && <ErrorNote error={error} />}
       <div className="flex gap-2">
         <Button type="submit" variant="primary" busy={busy}>Save connection</Button>
         <Button disabled={busy} onClick={() => run(async () => setTest(await api.testConnection(s.connector, c, s.id)))}>Test</Button>
+        {busy && <Spinner label="Connecting and reading the database" />}
       </div>
-    </form><ReadOnly s={s} done={done} /></div>
+    </form>{leaving && <Confirm title="Change the database?" text={`${leaving.message} ${leaving.hint}`} action="Change the database" onClose={() => setLeaving(undefined)} onConfirm={() => save(true)} />}<ReadOnly s={s} done={done} /></div>
   );
 }
 
@@ -259,6 +304,7 @@ export function SourceDetail({ id }: { id: string }) {
   const [name, setName] = useState("");
   const { busy, run } = useAction();
   const { load, dialog: losing } = useLoading();
+  const [news, setNews] = useState<News>();
   useEffect(() => { api.source(id).then((now) => { setS(now); setTab((t) => t ?? firstTab(now)); }, (e) => setMissing(toError(e))); }, [id, job?.result]); // again when descriptions were added
   const done: Props["done"] = (next, text) => { setS(next); if (text) toast(text, !!next.enrichError); loadSources().catch(toastError); };
   const back = <button type="button" onClick={() => view.set({ name: "sources" })} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted hover:bg-hover hover:text-ink"><ArrowLeft className="size-4" />Data sources</button>;
@@ -268,14 +314,22 @@ export function SourceDetail({ id }: { id: string }) {
   const list: [Tabs, string][] = [...(files ? [] : [["connection", "Connection"] as [Tabs, string]]), ["data", files ? "Files" : s.connector === "mongodb" ? "Collections" : "Tables"], ["context", "Business context"], ["answers", "Answers"]];
   const rename = () => { setDialog(undefined); void run(async () => done(await api.updateSource(id, { name }), "Renamed")).then((ok) => { if (!ok) toast("That name is taken or not valid", true); }); };
   const describe = () => { setTab("context"); void startDescribing(id, s.name); };
-  const props = { s, done, describe, describing };
+  const refresh = () => {
+    if (!files) setTab("data");
+    void run(() => load(async (lose) => {
+      const now = await api.refreshSource(id, lose);
+      setNews({ changes: now.changes });
+      done(now, files && now.status === "Connected" ? "Files loaded again" : undefined);
+    }).catch(toastError));
+  };
+  const props = { s, done, describe, describing, refresh, refreshing: busy, news };
   return (
     <Page back={back} title={s.name}
       text={<span className="flex items-center gap-2"><StatusDot status={s.status} />{s.status}, {kindName(s.connector)}, <span className="selectable truncate">{s.location}</span></span>}
       actions={<div className="flex items-center gap-1.5">
         {openings(s).slice(0, 2).map((o) => <Button key={o.label} icon={o.icon} disabled={o.disabled} onClick={o.onSelect}>{o.label}</Button>)}
         <Menu align="end" trigger={<button type="button" aria-label="More" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink"><MoreHorizontal className="size-4" /></button>} groups={[
-          { items: [{ label: files ? "Load the files again" : "Read the tables again", icon: RefreshCw, disabled: busy, onSelect: () => { load(async (lose) => { const n = await api.refreshSource(id, lose); done(n, n.status !== "Connected" ? undefined : files ? "Files loaded again" : "Up to date"); }).catch(toastError); } },
+          { items: [{ label: files ? "Load the files again" : `Refresh ${nounOf(s.connector)}s`, icon: RefreshCw, disabled: busy || describing, onSelect: refresh },
             { label: "Rename", icon: Pencil, onSelect: () => { setName(s.name); setDialog("rename"); } }] },
           { items: [{ label: "Delete", icon: Trash2, danger: true, onSelect: () => setDialog("delete") }] }]} />
       </div>}>
@@ -287,7 +341,7 @@ export function SourceDetail({ id }: { id: string }) {
       <div role="tabpanel" key={`${tab}${tab === "connection" || tab === "context" ? s.updatedAt : ""}`}>
         {tab === "data" && (files ? <Files {...props} /> : <Tables {...props} />)}
         {tab === "context" && <Context {...props} />}
-        {tab === "connection" && <ConnectionTab {...props} />}
+        {tab === "connection" && <ConnectionTab {...props} onMoved={(moved) => { setNews({ moved }); forgetJob(id); setTab("data"); }} />}
         {tab === "answers" && <Answers {...props} />}
       </div>
       {losing}

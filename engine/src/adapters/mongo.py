@@ -152,6 +152,14 @@ class MongoAdapter(DatabaseAdapter):
             return self.cfg.chosen_database or self.cfg.database or urlparse(self.cfg.uri).path.lstrip("/")
         return self.cfg.database
 
+    def place(self) -> str:
+        c = self.cfg
+        if c.mode == "uri" and c.uri:
+            hosts = re.split(r"[/?]", c.uri.split("://", 1)[-1], maxsplit=1)[0].rsplit("@", 1)[-1]
+        else:
+            hosts = c.host if c.srv else f"{c.host}:{c.port or 27017}"
+        return f"{hosts.lower()}/{self.default_schema()}"
+
     def nameless(self) -> bool:
         return not self.default_schema()
 

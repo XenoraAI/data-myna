@@ -13,13 +13,13 @@ from domain.ports import DatabaseAdapter
 from files import store
 from llm.client import LlmClient
 from llm.consent import own_model
-from repository import datasource_repo, quality_repo
+from repository import datasource_repo, place_repo, quality_repo
 from security import crypto, statements
 from semantic import catalog, old_marks
 from semantic.enricher import SemanticEnricher
 from service import schema_cache
 from service.schema_cache import live_schema
-from service.sql_query_service import SqlQueryService
+from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, allowed_tables, guarded, verified_of
 
 logger = get_logger(__name__)
 NAME = re.compile(r"^[^\x00-\x1f]{1,80}$")
@@ -72,10 +72,8 @@ class DatasourceService:
         live = live_schema(adapter, cache_key, refresh)
         return {"defaultSchema": adapter.default_schema(), "tables": [asdict(t) for t in live]}
 
-    def _semantic(self, tenant_id: str, adapter: DatabaseAdapter, live: list[Table], tables: list[str], enrich: bool,
-                  name: str, settings: dict | None, old_yaml: str | None = None) -> tuple[str, str | None]:
-        """(semantic layer YAML for these tables, why the AI descriptions are missing or None). What `old_yaml`
-        says about them is kept."""
+    @staticmethod
+    def _draft(adapter: DatabaseAdapter, live: list[Table], tables: list[str]) -> dict:
         ds = adapter.default_schema()
 
         def values_for(t: Table, col: str):
@@ -84,7 +82,14 @@ class DatasourceService:
             vals = adapter.distinct_values(t.schema, t.name, col)
             return None if vals and t.rowCount and len(vals) > t.rowCount * 0.5 else vals  # near-unique: not a code list
 
-        cat = catalog.draft(live, tables, ds, adapter.cfg.database or ds, values_for if adapter.sqlglot_dialect else None)
+        return catalog.draft(live, tables, ds, adapter.cfg.database or ds, values_for if adapter.sqlglot_dialect else None)
+
+    def _semantic(self, tenant_id: str, adapter: DatabaseAdapter, live: list[Table], tables: list[str], enrich: bool,
+                  name: str, settings: dict | None, old_yaml: str | None = None) -> tuple[str, str | None]:
+        """(semantic layer YAML for these tables, why the AI descriptions are missing or None). What `old_yaml`
+        says about them is kept."""
+        ds = adapter.default_schema()
+        cat = self._draft(adapter, live, tables)
         if not cat["tables"]:
             raise ConnectorError("NO_TABLES", "Select at least one table.")
         if old_yaml:
@@ -136,10 +141,13 @@ class DatasourceService:
             "config": self._stored_config(adapter, items), "secret": crypto.seal(adapter.cfg.secrets()),
             "tables": tables, "semantic_yaml": text, "settings": settings, "status": "Connected",
             "stats": stats(catalog.parse(text), live, adapter.default_schema()), "server_version": test.serverVersion})
+        if adapter.connector != "files":
+            place_repo.saw(ds_id, adapter.place(), seen(live))
         return {**to_api(self.repo.update(tenant_id, ds_id, {}, synced=True)), "enrichError": enrich_error}
 
     def update(self, tenant_id: str, ds_id: str, b) -> dict:
-        """Changes only the fields that are set. A new connection must work before it is saved."""
+        """Changes only the fields that are set. A new connection must work before it is saved. If it leads to another
+        database, nothing about the old one stays in use: see _moved()."""
         row = self._row(tenant_id, ds_id)
         patch: dict = {}
         if b.name is not None:
@@ -165,24 +173,85 @@ class DatasourceService:
                     saved = self.queries.get_connection(row["connector"], self.queries.get_database(tenant_id, ds_id).connection)
                     names = _still_read_only(names, saved.target()[2], adapter.target()[2])
                 patch["settings"] = {**{k: v for k, v in settings.items() if k not in READ_ONLY_KEYS}, "readOnly": names}
-        enrich_error = None
+        enrich_error = moved = None
         if adapter:
             live = live_schema(adapter, f"{tenant_id}:{ds_id}", fresh=connect)
-            text = b.semanticYaml if b.semanticYaml is not None else row["semantic_yaml"]
+            text = row["semantic_yaml"]
+            if connect and (was := self._place_before(row, adapter)) != adapter.place():
+                more, moved = self._moved(row, adapter, live, was, b.leave)
+                patch.update(more)
+                text = patch["semantic_yaml"]
+            if b.semanticYaml is not None:
+                text = b.semanticYaml
             if b.tables is not None:
                 patch["tables"] = b.tables
                 text, enrich_error = self._semantic(tenant_id, adapter, live, b.tables, b.enrich, patch.get("name", row["name"]),
                                                     b.settings or row["settings"], text)
             if b.tables is not None or b.semanticYaml is not None:
                 patch.update(self._checked(text, adapter, live))
-                if row["connector"] == "files":
-                    patch.update(self._files_state(text, adapter, live))
-            elif connect and text:  # maybe another database: keep the selected tables that it has too
-                patch.update(self._drift(text, adapter, live, "Select the tables again: "))
+                patch.update(self._state(text, adapter, live))
+            elif connect and text and not moved:
+                patch.update(self._state(text, adapter, live))
             if b.tables is None and text:  # the list shows what questions use, also after the text was edited by hand
                 kept = catalog.allowed_ids(catalog.parse(text), adapter.default_schema())
                 patch["tables"] = [t.id for t in live if t.id in kept]
-        return {**to_api(self.repo.update(tenant_id, ds_id, patch, synced=connect), detail=True), "enrichError": enrich_error}
+        saved = self.repo.update(tenant_id, ds_id, patch, synced=connect)
+        if connect:
+            place_repo.saw(ds_id, adapter.place(), seen(live))
+        if moved:
+            if row["semantic_yaml"]:
+                place_repo.keep(ds_id, was, row["semantic_yaml"])
+            quality_repo.forget_tests(ds_id)  # they compared rows of the other database
+        return {**to_api(saved, detail=True), "enrichError": enrich_error, "moved": moved}
+
+    # ── another database ──────────────────────────────────────────────────
+
+    def _place_before(self, row: dict, now: DatabaseAdapter) -> str:
+        if crypto.is_locked(row["secret"]) and (row["config"] or {}).get("mode") == "uri":  # it is only known how it was shown
+            same = row["config"].get("uriDisplay") == self._stored_config(now, []).get("uriDisplay")
+            return now.place() if same else f"{row['config'].get('uriDisplay')}"
+        cfg = ConnectionConfig.model_validate(row["config"])
+        if not crypto.is_locked(row["secret"]):
+            cfg = cfg.with_secrets(crypto.open_(row["secret"]))
+        return self.queries.get_connection(row["connector"], cfg).place()
+
+    def _moved(self, row: dict, adapter: DatabaseAdapter, live: list[Table], was: str, leave: bool) -> tuple[dict, dict]:
+        """(patch, what to tell the person) when a source leads to another database now. What was written about tables
+        that both have goes on; the rest is kept for the old database and comes back with it. So does here what was
+        written for this database before."""
+        ds, name = adapter.default_schema(), adapter.target()[2] if adapter.sqlglot_dialect else adapter.default_schema()
+        if not live and not adapter.sqlglot_dialect:  # MongoDB opens any name, also one with a typing error
+            raise ConnectorError("DB_NOT_FOUND", f"There is no database {name}, or this login sees no collections in it.", "Check the database name.")
+        old, kept = catalog_or_none(row["semantic_yaml"]), catalog_or_none(place_repo.get(row["id"], adapter.place())["semantic_yaml"])
+        cat = self._carried(old, adapter, live)
+        left = catalog.left_out(old, cat)
+        if left and not leave:
+            raise ConnectorError("LEAVES_TEXT", f"{name} is another database. Not used there: {'; '.join(left)}.",
+                                 "They are kept and come back when you connect to the old database again.")
+        stayed = len(cat["tables"])
+        if kept["tables"]:
+            cat = catalog.together(cat, self._carried(kept, adapter, live))
+        text = catalog.dump(cat) if cat["tables"] else ""
+        patch = {"semantic_yaml": text, "tables": [t.id for t in live if catalog.table_key(t, ds) in cat["tables"]], "stats": stats(cat, live, ds),
+                 "status": "Connected" if text else "Needs attention",
+                 "status_message": None if text else f"You changed the database to {name}. Select {'tables' if adapter.sqlglot_dialect else 'collections'} to ask questions about"}
+        return patch, {"database": name, "stayed": stayed, "back": len(cat["tables"]) - stayed}
+
+    def _carried(self, old: dict, adapter: DatabaseAdapter, live: list[Table]) -> dict:
+        both = catalog.same_tables(old, live, adapter.default_schema(), loose=not adapter.sqlglot_dialect)
+        if not both:
+            return {"tables": {}}
+        cat = catalog.carry(old, self._draft(adapter, live, both))
+        cat["verified_queries"] = [v for v in verified_of(cat) if self._works(adapter, v["sql"], allowed_tables(adapter, cat))]
+        return {k: v for k, v in cat.items() if v}
+
+    @staticmethod
+    def _works(adapter: DatabaseAdapter, sql: str, allowed: set[str]) -> bool:
+        try:
+            adapter.explain(guarded(sql, allowed, adapter.default_schema(), adapter.sqlglot_dialect))
+            return True
+        except Exception:
+            return False
 
     # ── loaded files ──────────────────────────────────────────────────────
     # config of a file source: sources (FILE_KEYS), and since the SQL Editor can change the tables:
@@ -211,7 +280,7 @@ class DatasourceService:
                 text, enrich_error = self._semantic(tenant_id, adapter, live, tables, enrich, row["name"], row["settings"], row["semantic_yaml"])
                 config = {**cfg, **self._stored_config(adapter, [*(s for s in sources if s["table"] not in touched), *items]),
                           "edited": [t for t in edited if t not in touched], "since": [], "undo": True}
-                patch = {"tables": tables, "config": config, "semantic_yaml": text, **self._files_state(text, adapter, live)}
+                patch = {"tables": tables, "config": config, "semantic_yaml": text, **self._state(text, adapter, live)}
                 saved = self.repo.update(tenant_id, ds_id, patch, synced=True)
             except Exception:
                 store.undo(ds_id)
@@ -279,7 +348,7 @@ class DatasourceService:
         patch = {"config": cfg, "tables": list(dict.fromkeys(t for t in tables if t in names))}
         if any(c.structure for _, c in changes):
             text = patch["semantic_yaml"] = catalog.follow(text, renames, before, live, adapter.default_schema())
-            patch.update(self._files_state(text, adapter, live))
+            patch.update(self._state(text, adapter, live))
             if not patch["tables"]:
                 patch.update(status="Needs attention", status_message="Select tables for questions: the ones that were selected are gone.")
         else:
@@ -288,7 +357,7 @@ class DatasourceService:
 
     def describe(self, tenant_id: str, ds_id: str) -> dict:
         """The AI writes the descriptions that are empty, and they are saved. {…source, described, complete}."""
-        row = self._row(tenant_id, ds_id)
+        row = first = _with_tables(self._row(tenant_id, ds_id))
         todo = catalog.undescribed(catalog.parse(row["semantic_yaml"]))
         if not todo:
             return {**to_api(row, detail=True), "described": [], "complete": True}
@@ -299,7 +368,9 @@ class DatasourceService:
         for _ in range(5):  # somebody may have edited the text meanwhile: always fill the newest
             cancel.check()
             row = self._row(tenant_id, ds_id)
-            cat = catalog.parse(row["semantic_yaml"])
+            if row["config"] != first["config"] and row["connector"] != "files":
+                raise ConnectorError("CONFLICT", "The connection was changed meanwhile, so these descriptions were not saved.", "Start again.")
+            cat = catalog.parse(_with_tables(row)["semantic_yaml"])
             added = catalog.fill(cat, written)
             if not added or self.repo.replace_yaml(tenant_id, ds_id, row["semantic_yaml"], catalog.dump(cat), stats(cat, live, ds)):
                 return {**to_api(self._row(tenant_id, ds_id), detail=True), "described": added, "complete": not catalog.undescribed(cat)}
@@ -325,7 +396,7 @@ class DatasourceService:
         self._change_context(tenant_id, ds_id, lambda text: catalog.add_rule(text, hint))
 
     def _change_context(self, tenant_id: str, ds_id: str, change) -> None:
-        row = self._row(tenant_id, ds_id)
+        row = _with_tables(self._row(tenant_id, ds_id))
         text = change(row["semantic_yaml"])
         adapter = self.resolve(tenant_id, row["connector"], row["config"], ds_id)
         checked = self._checked(text, adapter, live_schema(adapter, f"{tenant_id}:{ds_id}"))
@@ -340,7 +411,8 @@ class DatasourceService:
         schema_cache.forget(f"{tenant_id}:{ds_id}")
 
     def refresh(self, tenant_id: str, ds_id: str, lose: list[str] = ()) -> dict:
-        """Databases: read the schema again, and report tables the business context names that are gone.
+        """Databases: read the schema again. "changes": the tables that are new and gone since it was last read, and those
+        with other columns. New columns of a selected table are used from now on.
         Files: load the original files again."""
         ds = self.queries.get_database(tenant_id, ds_id)
         if ds.connector == "files":
@@ -356,8 +428,18 @@ class DatasourceService:
         except Exception as e:
             msg = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
             return to_api(self.repo.update(tenant_id, ds_id, {"status": "Error", "status_message": msg}), detail=True)
-        patch = self._drift(ds.semantic_yaml, adapter, live, "The database changed: ")
-        return to_api(self.repo.update(tenant_id, ds_id, patch, synced=True), detail=True)
+        now, before, text = seen(live), place_repo.get(ds_id, adapter.place())["seen"], ds.semantic_yaml
+        patch: dict = {}
+        if text:
+            text = catalog.grown(text, before or {}, live, adapter.default_schema())
+            patch = {"semantic_yaml": text, **self._state(text, adapter, live)}
+        before = now if before is None else before
+        changes = {"new": [t for t in now if t not in before], "gone": [t for t in before if t not in now],
+                   "columns": [{"table": t, "new": new, "gone": gone} for t in now if t in before
+                               for new, gone in [([c for c in now[t] if c not in before[t]], [c for c in before[t] if c not in now[t]])] if new or gone]}
+        saved = self.repo.update(tenant_id, ds_id, patch, synced=True)
+        place_repo.saw(ds_id, adapter.place(), now)
+        return {**to_api(saved, detail=True), "changes": changes}
 
     # ── helpers ───────────────────────────────────────────────────────────
 
@@ -397,11 +479,12 @@ class DatasourceService:
                 "status_message": None if check["ok"] else what + "; ".join(check["errors"][:3]),
                 "stats": stats(catalog.parse(text), live, adapter.default_schema())}
 
-    def _files_state(self, text: str, adapter: DatabaseAdapter, live: list[Table]) -> dict:
-        """_drift() for loaded files. A person can change these tables here, so it also tries the questions marked as correct."""
+    def _state(self, text: str, adapter: DatabaseAdapter, live: list[Table]) -> dict:
+        """_drift(), which also tries the questions marked as correct."""
         out = self._drift(text, adapter, live, _CHANGED)
         if out["status"] == "Connected":
-            broken = [f'"{v["question"]}" no longer works' for v in catalog.parse(text).get("verified_queries") or [] if not _plans(adapter, v["sql"])]
+            there = {t.id.lower() if adapter.sqlglot_dialect == "duckdb" else t.id for t in live}
+            broken = [f'"{v["question"]}" no longer works' for v in verified_of(catalog.parse(text)) if not self._works(adapter, v["sql"], there)]
             if broken:
                 out.update(status="Needs attention", status_message=_CHANGED + "; ".join(broken[:3]))
         return out
@@ -426,12 +509,18 @@ def _agreed(tables: list[str], lose: list[str]) -> None:
         raise WouldLose(tables)
 
 
-def _plans(adapter: DatabaseAdapter, sql: str) -> bool:
-    try:
-        adapter.explain(sql)
-        return True
-    except Exception:
-        return False
+def _with_tables(row: dict) -> dict:
+    if not row["semantic_yaml"]:
+        raise ConnectorError("NO_TABLES", NO_TABLES, WHERE)
+    return row
+
+
+def catalog_or_none(text: str | None) -> dict:
+    return catalog.parse(text) if text else {"tables": {}}
+
+
+def seen(live: list[Table]) -> dict[str, list[str]]:
+    return {t.id: [c.name for c in t.columns] for t in live}
 
 
 def _needs_name(adapter: DatabaseAdapter) -> None:

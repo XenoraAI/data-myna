@@ -35,6 +35,10 @@ class DatabaseAdapter(ABC):
     def default_schema(self) -> str:
         """Schema (or database) that bare table names resolve to."""
 
+    def place(self) -> str:
+        """Which database this is, without the login: the same text for the same server, database and default schema."""
+        return self.default_schema()
+
     def nameless(self) -> bool:
         """No database is named, so there is nothing to read yet. test() and databases() still work."""
         return False

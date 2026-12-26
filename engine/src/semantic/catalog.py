@@ -95,6 +95,115 @@ def merge(new: dict, old: dict) -> dict:
     return {**new, **{k: v for k, v in old.items() if k not in ("tables", "database")}}
 
 
+def _joins_that_hold(tables: dict) -> None:
+    for spec in tables.values():
+        for c, cs in (spec.get("columns") or {}).items():
+            if cs and cs.get("joins"):
+                t, _, col = str(cs["joins"]).rpartition(".")
+                if col not in ((tables.get(t) or {}).get("columns") or {}):
+                    spec["columns"][c] = {k: v for k, v in cs.items() if k != "joins"}
+
+
+def present(cat: dict, live: list[Table], default_schema: str) -> dict:
+    """Without the tables and columns that the database no longer has. The saved text keeps them."""
+    there = {table_key(t, default_schema): {c.name for c in t.columns} for t in live}
+    tables = {k: {**(s or {}), "columns": {c: cs for c, cs in ((s or {}).get("columns") or {}).items() if c in there[k]}}
+              for k, s in cat["tables"].items() if k in there}
+    _joins_that_hold(tables)
+    return {**cat, "tables": tables}
+
+
+def same_tables(cat: dict, live: list[Table], default_schema: str, loose: bool = False) -> list[str]:
+    """The ids of the tables of this catalog that another database has too: the same name, with every column that is
+    documented. loose: most of them, for MongoDB, where fields are known from a sample only."""
+    out = []
+    for t in live:
+        key = table_key(t, default_schema)
+        if key in cat["tables"]:
+            cols = set((cat["tables"][key] or {}).get("columns") or {})
+            missing = len(cols - {c.name for c in t.columns})
+            if not missing or (loose and missing < len(cols) / 2):
+                out.append(t.id)
+    return out
+
+
+def _names(text, names) -> bool:
+    return any(re.search(rf"(?<!\w){re.escape(form)}(?!\w)", str(text or ""), re.I)
+               for n in names for form in {n.rpartition(".")[2], n.rpartition(".")[2].replace("_", " ")})
+
+
+def carry(old: dict, fresh: dict) -> dict:
+    """What `old`, the context of another database, says about the tables of `fresh`, a draft of those that both have.
+    Values are read from the data, so from the old ones only those with a meaning stay. What names another table goes."""
+    tables = {}
+    for key, spec in fresh["tables"].items():
+        was = old["tables"].get(key) or {}
+        cols = {}
+        for c, cs in spec["columns"].items():
+            before = (was.get("columns") or {}).get(c) or {}
+            values = {**(cs.get("values") or {}), **{k: v for k, v in (before.get("values") or {}).items() if v}}
+            cols[c] = {k: v for k, v in {**cs, **before, "values": values}.items() if k != "values" or v}
+        tables[key] = {**spec, **was, "columns": cols}
+    _joins_that_hold(tables)
+    gone = [k for k in old["tables"] if k not in tables]
+    here = {c.lower() for s in tables.values() for c in s["columns"]}
+    lost = {c for k in gone for c in ((old["tables"][k] or {}).get("columns") or {}) if c.lower() not in here}
+
+    def holds(m) -> bool:
+        m = m if isinstance(m, dict) else {}
+        return set(m.get("tables") or []) <= set(tables) and not _names(m.get("sql"), [*gone, *lost])
+
+    kept = {k: v for k, v in old.items() if k not in ("tables", "database")}
+    kept["rules"] = [r for r in kept.get("rules") or [] if not _names(r, gone)]
+    kept["metrics"] = {k: m for k, m in (kept.get("metrics") or {}).items() if holds(m)}
+    return {**fresh, **{k: v for k, v in kept.items() if v}, "tables": tables}
+
+
+def together(cat: dict, more: dict) -> dict:
+    """`cat`, and what only `more` has."""
+    asked = {same(v["question"]) for v in cat.get("verified_queries") or []}
+    out = {**more, **cat, "tables": {**more["tables"], **cat["tables"]}}
+    out["rules"] = list(dict.fromkeys([*(cat.get("rules") or []), *(more.get("rules") or [])]))
+    out["verified_queries"] = [*(cat.get("verified_queries") or []), *(v for v in more.get("verified_queries") or [] if same(v["question"]) not in asked)]
+    for k in ("metrics", "aliases"):
+        out[k] = {**(more.get(k) or {}), **(cat.get(k) or {})}
+    return {k: v for k, v in out.items() if v or k == "tables"}
+
+
+def left_out(old: dict, new: dict) -> list[str]:
+    """In words, what somebody wrote in `old` and `new` does not have. Empty tables and columns do not count."""
+    def written(spec) -> bool:
+        spec = spec or {}
+        return bool(spec.get("description") or spec.get("synonyms") or any(
+            (cs or {}).get("description") not in (None, "", "Primary key") or (cs or {}).get("pii") for cs in (spec.get("columns") or {}).values()))
+
+    tables = [k for k, s in old["tables"].items() if k not in new["tables"] and written(s)]
+    out = [f"the descriptions of {', '.join(tables[:5])}{f' and {len(tables) - 5} more tables' if len(tables) > 5 else ''}"] if tables else []
+    for key, one, many in (("verified_queries", "verified question", "verified questions"), ("metrics", "metric", "metrics"), ("rules", "rule", "rules")):
+        if n := len(old.get(key) or []) - len(new.get(key) or []):
+            out.append(f"{n} {one if n == 1 else many}")
+    return out
+
+
+def grown(text: str, before: dict[str, list[str]], live: list[Table], default_schema: str) -> str:
+    """The same business context, with the columns that its tables got since `before` ({table id: columns})."""
+    cat, news = parse(text), draft(live, [t.id for t in live if t.id in before], default_schema, "")["tables"]
+    added = False
+    for t in live:
+        key = table_key(t, default_schema)
+        if key not in cat["tables"] or t.id not in before:
+            continue
+        spec = cat["tables"][key] = cat["tables"][key] or {}
+        cols = spec["columns"] = spec.get("columns") or {}
+        for c in t.columns:
+            if c.name not in before[t.id] and c.name not in cols:
+                cols[c.name], added = news[key]["columns"][c.name], True
+    if not added:
+        return text
+    _joins_that_hold(cat["tables"])
+    return dump(cat)
+
+
 def dump(cat: dict) -> str:
     out = dict(cat)
     out["tables"] = {k: {**(v or {}), "synonyms": _FlowList((v or {}).get("synonyms") or []), "columns": {c: _Flow(cs or {}) for c, cs in ((v or {}).get("columns") or {}).items()}}

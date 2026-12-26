@@ -10,7 +10,7 @@ export const purpose = (noun: string) => ({
   text: `The AI uses only the selected ${noun}s to answer your questions. The SQL Editor can still use every ${noun}.`,
 });
 
-export function TablePicker({ noun, tables, chosen, onChange }: { noun: string; tables: TableInfo[]; chosen: Set<string>; onChange: (c: Set<string>) => void }) {
+export function TablePicker({ noun, tables, chosen, added = [], onChange }: { noun: string; tables: TableInfo[]; chosen: Set<string>; /** New since the list was last read. */ added?: string[]; onChange: (c: Set<string>) => void }) {
   const [q, setQ] = useState("");
   const shown = useMemo(() => tables.filter((t) => t.id.toLowerCase().includes(q.trim().toLowerCase())), [tables, q]);
   const schemas = new Set(tables.map((t) => t.schema)).size > 1;
@@ -29,6 +29,7 @@ export function TablePicker({ noun, tables, chosen, onChange }: { noun: string; 
             <Checkbox checked={chosen.has(t.id)} onChange={(on) => set([t.id], on)}>
               <span className="font-medium">{schemas && <span className="font-normal text-muted">{t.schema}.</span>}{t.name}</span>
               <span className="ml-2 text-xs text-faint">{t.columns.length} columns{t.rowCount !== null && t.rowCount >= 0 && `, about ${t.rowCount.toLocaleString()} rows`}{t.kind === "view" && ", view"}</span>
+              {added.includes(t.id) && <span className="ml-2 text-xs font-medium text-accent">New, not described yet</span>}
               {t.comment && <span className="block truncate text-xs text-muted">{t.comment}</span>}
             </Checkbox>
           </li>

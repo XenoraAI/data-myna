@@ -32,6 +32,7 @@ class PatchBody(BaseModel):
     enrich: bool = False
     semanticYaml: str | None = Field(default=None, max_length=500_000)
     settings: dict[str, Any] | None = None
+    leave: bool = False  # the person agreed that another database does not use everything that was written
 
 
 class PreviewBody(BaseModel):

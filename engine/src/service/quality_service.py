@@ -13,7 +13,7 @@ from llm import consent
 from repository import db, quality_repo
 from security import sql_guard
 from semantic import catalog
-from service.sql_query_service import SqlQueryService, checked, limits, run_capped, verified_of
+from service.sql_query_service import SqlQueryService, checked, fits, limits, run_capped, verified_of
 
 SHOWN = 100  # rows of each result that are kept to look at
 
@@ -166,12 +166,12 @@ class QualityService:
             return {"status": status, "message": message, "expected": expected, "actual": actual}
 
         shown = verified_of(ctx.catalog)
-        if saved not in shown:
-            return said("skipped", "The saved query uses personal data that the AI may not see, so the AI can't be tested on it.")
         max_rows, timeout_ms = limits(ds)
         try:
             safe = (sql_guard.validate(saved["sql"], ctx.allowed, ctx.default_schema, max_rows, adapter.sqlglot_dialect)
                     if adapter.sqlglot_dialect else mongo_guard(saved["sql"], ctx.allowed, ctx.default_schema))
+            if saved not in shown and fits(ctx, adapter.sqlglot_dialect, saved["sql"]):  # one that does not fit fails below
+                return said("skipped", "The saved query uses personal data that the AI may not see, so the AI can't be tested on it.")
             query = checked(ctx, adapter, safe)
             expected = {**query.cover(run_capped(adapter, query.run, max_rows, timeout_ms)), "sql": saved["sql"]}
         except ConnectionFailed:

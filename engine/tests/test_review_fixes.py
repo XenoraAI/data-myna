@@ -171,9 +171,13 @@ def _service(monkeypatch, status, live=LIVE, reachable=True):
 
     class Adapter:
         cfg = ConnectionConfig()
+        sqlglot_dialect = "postgres"
 
         def default_schema(self):
             return "public"
+
+        def place(self):
+            return "localhost/x"
 
         def introspect(self):
             if not reachable:
@@ -185,7 +189,7 @@ def _service(monkeypatch, status, live=LIVE, reachable=True):
 
     ds = _source(status)
     queries = SimpleNamespace(get_database=lambda *a: ds, get_connection=lambda *a: Adapter())
-    monkeypatch.setattr(dss, "to_api", lambda row, detail=False: row)
+    monkeypatch.setattr(dss, "to_api", lambda row, detail=False: row or {})
     return dss.DatasourceService(queries, llm=object(), repo=Repo()), saved
 
 

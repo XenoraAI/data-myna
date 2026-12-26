@@ -170,6 +170,9 @@ class FilesAdapter(SqlAdapter):
     def default_schema(self) -> str:
         return "main"
 
+    def place(self) -> str:
+        return self.cfg.file_path
+
     def nameless(self) -> bool:
         return False
 

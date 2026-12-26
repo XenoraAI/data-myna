@@ -30,7 +30,7 @@ from repository import db, match_repo
 from security import sql_guard
 from security.personal import CLEAN, MASK, Checked, Personal, level
 from semantic import catalog
-from service.sql_query_service import SqlQueryService, checked, limits, may_send, run_capped, told
+from service.sql_query_service import SqlQueryService, checked, fits, limits, may_send, run_capped, told
 
 logger = get_logger(__name__)
 MAX_CHARS = 200_000_000  # ponytail: measured after a source was read; count while reading if someone runs out of memory
@@ -72,6 +72,15 @@ class Link:
         return frozenset({(self.left.ds.id, self.left_column), (self.right.ds.id, self.right_column)})
 
 
+def _plan_fits(plan: str | None, sources: list[Source]) -> bool:
+    """Whether an earlier plan uses only what questions use now."""
+    try:
+        queries = json.loads(plan)["queries"] if plan else {}
+        return all(fits(s.ctx, s.adapter.sqlglot_dialect, queries[s.table]) for s in sources if s.table in queries)
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 @contextmanager
 def _naming(ds: DataSource):
     """With several sources, an error must say which one."""
@@ -107,7 +116,10 @@ class CrossService:
         except NotFound as e:
             raise ConnectorError("SOURCE_GONE", "One of these data sources was removed.", "Start a new question.") from e
         with _naming(ds), self.queries.watch(ds):
-            ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
+            try:
+                ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
+            except ConnectorError as e:
+                raise ConnectorError(e.code, f"{ds.name}: {e.message}", e.hint) from e if e.code == "NO_TABLES" else e
         name = re.sub(r"[^a-z0-9]+", "_", ds.name.lower()).strip("_")[:30] or "source"
         name = f"s_{name}_rows" if name[0].isdigit() else f"{name}_rows"  # never a reserved word
         while name in taken:
@@ -123,13 +135,15 @@ class CrossService:
             raise ConnectorError("BAD_SOURCES", "Choose two or three different data sources.")
         t0, taken = time.perf_counter(), set()
         sources = [self._source(tenant_id, i, taken) for i in ids]
-        known = match_repo.ends(ids)
+        there = {(s.ds.id, c) for s in sources for c in s.columns}
+        known = {m for m in match_repo.ends(ids) if m <= there}  # the others wait for a table that is not there now
         model, ask = consent.choose([s.ds for s in sources], send_to)
         if ask:  # nothing was sent
             return {"question": question, "status": "model_needed", "attempts": [], **ask}
         history = history or []
         for s in sources:
             history = may_send(s.ctx, history)
+        history = [t if _plan_fits(t.get("sql"), sources) else {**t, "sql": None} for t in history]
         messages = self._start(sources, known, question, history)
         fetched: dict[tuple[str, str], dict] = {}  # a repaired plan does not read the same rows again
         result: dict = {"question": question, "status": "failed", "attempts": [], "model": model}

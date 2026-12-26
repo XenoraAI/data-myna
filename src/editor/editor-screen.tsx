@@ -100,9 +100,19 @@ export function EditorScreen({ shown }: { shown: boolean }) {
   // lastSyncedAt: a changed connection or new files bring other tables.
   const synced = source?.lastSyncedAt;
   const lastSync = useRef(new Map<string, string | null | undefined>());
+  const lastPlace = useRef(new Map<string, string>());
   useEffect(() => {
     if (!shown || !source) return;
     const changed = lastSync.current.has(source.id) && lastSync.current.get(source.id) !== synced;
+    if (source.connector !== "files" && lastPlace.current.get(source.id) !== source.location) {
+      if (lastPlace.current.has(source.id)) {
+        // Rows of the database before must not look like, or be edited as, rows of this one. The SQL stays.
+        const moved = open.filter((t) => t.source === source.id && !t.database).map((t) => t.id);
+        setRuns((r) => Object.fromEntries(Object.entries(r).filter(([id]) => !moved.includes(id))));
+        toast(`${source.name} is connected to ${source.location} now. Its tabs run there.`);
+      }
+      lastPlace.current.set(source.id, source.location);
+    }
     lastSync.current.set(source.id, synced);
     if (changed) void load(source.id);
     else { void readDatabases(source.id); void readCatalog(source.id, place.database); }

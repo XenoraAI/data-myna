@@ -11,6 +11,8 @@ Versions follow [semver](https://semver.org).
 - Old chats keep the `***` they were saved with. Ask again to see the values.
 - A click on a data source no longer leads straight to its settings. You choose: New question, SQL Editor or Settings. The name of the data source above a chat asks the same.
 - In the settings of a database, Connection is the first tab.
+- Changing a data source to another database no longer leaves the old one behind. The tables are read again at once, and the app asks you to select some. Descriptions stay for tables that both databases have with the same columns. The rest is no longer used or sent to the AI, comes back when you change back, and the app asks first. Until tables are selected, questions are paused.
+- Refresh, a new button above the list of tables: it shows when the list was last read, and says which tables and columns are new or gone. The AI no longer gets tables, columns or verified questions that no longer fit the database.
 - Where you select tables, the app now says what that is for: the AI uses only the selected ones to answer questions. If it has no answer and some tables are not selected, the chat says so.
 - Passwords, connection strings and API keys have an eye button that shows what you typed.
 - MongoDB: when signing in fails, the app says in plain words what to check: a wrong user or password, special characters in a connection string, the sign-in database, or the IP access list of Atlas.

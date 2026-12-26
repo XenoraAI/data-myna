@@ -254,8 +254,8 @@ def test_only_unexpected_errors_are_logged_with_a_traceback(caplog):
 def test_schema_cache_drops_expired_entries(monkeypatch):
     monkeypatch.setattr(schema_cache, "_cache", {"old": (0, []), "live": (9e12, [])})
     table = Table(id="a.b", schema="a", name="b", kind="table", rowCount=1)
-    schema_cache.live_schema(SimpleNamespace(cfg=None, introspect=lambda: [table]), "new")
-    assert set(schema_cache._cache) == {"live", "new"}
+    schema_cache.live_schema(SimpleNamespace(cfg=None, place=lambda: "db", introspect=lambda: [table]), "new")
+    assert set(schema_cache._cache) == {"live", "new:at db"}
 
 
 @pytest.mark.parametrize("host, alert, code", [

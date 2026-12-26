@@ -25,7 +25,7 @@ from llm.sql_generator import split_follow_ups
 from security import sql_guard
 from security.personal import level
 from semantic import catalog
-from service.sql_query_service import SqlQueryService, checked, choose_model, may_send, run_capped, told
+from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, checked, choose_model, run_capped, told, usable
 
 logger = get_logger(__name__)
 
@@ -124,7 +124,7 @@ class AgentService:
             raise ConnectorError("UNSUPPORTED", f"Investigate and Predict over {adapter.dialect_name} are coming next. "
                                                 "Ask in Quick mode.")
         if not ds.semantic_yaml:
-            raise ConnectorError("NO_SEMANTIC", "Add a semantic layer first.")
+            raise ConnectorError("NO_TABLES", NO_TABLES, WHERE)
         return adapter, self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds.id}")
 
     def investigate_stream(self, tenant_id: str, ds_id: str, question: str, history: list[dict] | None = None,
@@ -152,7 +152,7 @@ class AgentService:
             schema=ctx.schema_text)}]
         for v in catalog.relevant_verified(ctx.catalog, question):
             messages += [{"role": "user", "content": v["question"]}, {"role": "assistant", "content": f"SQL used: {v['sql']}"}]
-        for t in may_send(ctx, (history or [])[-6:]):
+        for t in usable(ctx, adapter.sqlglot_dialect, (history or [])[-6:]):
             reply = f"SQL used: {t['sql']}" if t.get("sql") else (t.get("clarification") or "n/a")
             messages += [{"role": "user", "content": t.get("question", "")}, {"role": "assistant", "content": reply}]
         messages.append({"role": "user", "content": question})
@@ -284,7 +284,7 @@ class AgentService:
     def _find_values(self, tenant_id: str, ds_id: str, ds: DataSource, adapter: DatabaseAdapter,
                      ctx: SemanticContext, text: str, limit: int = 5) -> list[dict]:
         """Fuzzy match against the most frequent values of the text columns in the semantic layer."""
-        key, yaml_hash = (tenant_id, ds_id), hash(ds.semantic_yaml)
+        key, yaml_hash = (tenant_id, ds_id), hash((ds.semantic_yaml, repr(ds.connection)))
         hit = self._values.get(key)
         if not hit or hit[0] < time.time() or hit[1] != yaml_hash:
             hit = self._values[key] = (time.time() + VALUES_TTL, yaml_hash, self._value_index(adapter, ctx))

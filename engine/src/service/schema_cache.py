@@ -25,7 +25,8 @@ def cached(key: str | None, load: Callable[[], list], fresh: bool = False) -> li
 
 
 def live_schema(adapter: DatabaseAdapter, cache_key: str | None = None, fresh: bool = False) -> list[Table]:
-    return cached(cache_key, adapter.introspect, fresh)
+    # with the place: a slow answer from the database before a change must not count for the one after it
+    return cached(cache_key and f"{cache_key}:at {adapter.place()}", adapter.introspect, fresh)
 
 
 _marks: dict[str, tuple[list, str, object]] = {}

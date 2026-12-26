@@ -40,9 +40,10 @@ const write = async (sql: string) => {
 };
 /** SQL straight to the test server, past the app. Once `second` is set: in the database that the walk makes there. */
 let second = false;
-const onServer = (...sql: string[]) => execFileSync(python, ["-c", `import json, os, sys, psycopg
-with psycopg.connect(os.environ["PG_TEST_URL"], autocommit=True, **({"dbname": "dm_walk_second"} if sys.argv[2] == "true" else {})) as c:
-    for s in json.loads(sys.argv[1]): c.execute(s)`, JSON.stringify(sql), String(second)]);
+const inDatabase = (name: string, ...sql: string[]) => execFileSync(python, ["-c", `import json, os, sys, psycopg
+with psycopg.connect(os.environ["PG_TEST_URL"], autocommit=True, **({"dbname": sys.argv[2]} if sys.argv[2] else {})) as c:
+    for s in json.loads(sys.argv[1]): c.execute(s)`, JSON.stringify(sql), name]);
+const onServer = (...sql: string[]) => inDatabase(second ? "dm_walk_second" : "", ...sql);
 const saveAs = (file: string) => app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, file);
 const questionsSent = async () => (await (await fetch("http://127.0.0.1:9999/seen")).json()).seen;
 const nav = (name: string) => page.getByRole("complementary").getByRole("button", { name }).first().click();
@@ -1076,10 +1077,98 @@ test("connect without a database name, choose it, and change it later", async ()
     await page.getByRole("main").getByRole("button", { name: "More" }).click(); // chats have one too
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
-    await expect(page.getByRole("button", { name: /Test database/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Settings for .*Test database/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /Picked/ })).toHaveCount(0);
     await nav("SQL Editor");
   } finally { onServer("drop database if exists dm_walk_pick with (force)"); }
+});
+
+test("another database for the same source: choose its tables, refresh them, and go back", async () => {
+  test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
+  const at = new URL(process.env.PG_TEST_URL!), names = ["dm_walk_shop", "dm_walk_clinic"];
+  const drop = names.map((n) => `drop database if exists ${n} with (force)`);
+  const flip = () => page.evaluate(() => { document.documentElement.classList.toggle("dark"); });
+  const both = async (name: string) => { await shot(name); await flip(); await shot(`dark-${name}`); await flip(); };
+  onServer(...drop, ...names.map((n) => `create database ${n}`));
+  try {
+    inDatabase(names[0], "create table orders (id int primary key, amount int)", "create table customers (id int primary key, name text)", "insert into orders values (1, 111)");
+    inDatabase(names[1], "create table patients (id int primary key, name text)", "create table visits (id int primary key, patient_id int references patients)");
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await page.getByRole("button", { name: "PostgreSQL" }).click();
+    for (const [label, value] of [["Host", at.hostname], ["User name", at.username]]) await page.getByLabel(label).fill(value);
+    await page.getByLabel("Port", { exact: true }).fill(at.port);
+    await page.getByLabel("Password", { exact: true }).fill(at.password);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page.getByRole("radio", { name: names[0] }).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("textbox", { name: "Name" }).fill("Moving");
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+    await nav("Data sources");
+    await page.getByRole("button", { name: /^Settings for .*Moving/ }).click();
+    await page.getByRole("tab", { name: "Business context" }).click();
+    await expect(page.getByRole("tabpanel")).toContainText("One row per customer."); // the AI wrote it when the source was added
+    // A tab with rows and SQL that is not saved.
+    await page.getByRole("button", { name: "SQL Editor", exact: true }).last().click();
+    await page.getByLabel("Query", { exact: true }).fill("select amount from orders");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.getByRole("gridcell", { name: "111" }).or(page.getByRole("cell", { name: "111" })).first()).toBeVisible();
+
+    const change = async (name: string) => {
+      await nav("Data sources");
+      await page.getByRole("button", { name: /^Settings for .*Moving/ }).click();
+      await page.getByRole("tab", { name: "Connection" }).click();
+      await page.getByLabel("Database", { exact: true }).fill(name);
+      await page.getByRole("button", { name: "Save connection" }).click();
+    };
+    await change("dm_walk_nowhere");
+    await expect(page.getByRole("alert")).toContainText("does not exist");
+    await change(names[1]);
+    const asks = page.getByRole("dialog");
+    await expect(asks).toContainText("Not used there: the descriptions of");
+    await both("80-change-database");
+    await asks.getByRole("button", { name: "Change the database" }).click();
+    await expect(page.getByRole("tab", { name: "Tables" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("alert")).toContainText("You changed the database to dm_walk_clinic. Select tables");
+    await expect(page.getByText("0 of 2 selected")).toBeVisible();
+    await expect(page.getByRole("button", { name: "New question", exact: true }).last()).toBeDisabled();
+    await both("81-choose-again");
+    await page.getByRole("checkbox", { name: "All tables" }).check();
+    await page.getByRole("button", { name: "Save tables" }).click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    // Refresh: what is new and gone.
+    inDatabase(names[1], "create table doctors (id int primary key)", "drop table visits", "alter table patients add city text");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const said = page.getByRole("tabpanel").getByRole("status");
+    await expect(said).toContainText("New: public.doctors.");
+    await expect(said).toContainText("Gone: public.visits.");
+    await expect(said).toContainText("public.patients: new column city.");
+    await expect(page.getByText("New, not described yet")).toHaveCount(1);
+    await expect(page.getByText("1 of 2 selected")).toBeVisible();
+    await both("82-refresh");
+    await page.getByRole("button", { name: "Save tables" }).click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    // The tab in the SQL Editor: its text stays, the rows of the old database do not, and it says where it runs.
+    await nav("SQL Editor");
+    await expect(page.getByLabel("Query", { exact: true })).toContainText("select amount from orders");
+    await expect(page.getByText("111", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Runs in" })).toContainText(names[1]);
+    await both("83-editor-after-change");
+
+    await change(names[0]);
+    await expect(page.getByRole("tab", { name: "Tables" })).toHaveAttribute("aria-selected", "true"); // nothing was written there, so nothing is asked
+    await expect(said).toContainText("2 tables and what was written about them came back");
+    await expect(page.getByText("2 of 2 selected")).toBeVisible();
+    await both("84-back-again");
+    await page.getByRole("main").getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
+    await expect(page.getByRole("button", { name: /Moving/ })).toHaveCount(0);
+    await nav("SQL Editor");
+  } finally { onServer(...drop); }
 });
 
 test("changes: confirmed one by one, refused while Read-only is on, and rows edited in the grid", async () => {

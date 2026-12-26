@@ -364,7 +364,7 @@ def test_it_says_what_needs_attention(s):
 def test_no_chosen_table_left(s):
     s.ok("drop table orders; drop table customers; drop table returns")
     d = s.get()
-    assert d["status"] == "Needs attention" and "Choose" in d["statusMessage"] and d["tables"] == []
+    assert d["status"] == "Needs attention" and "Select tables" in d["statusMessage"] and d["tables"] == []
 
 
 def test_questions_use_the_changed_data(s, ai):  # noqa: F811
