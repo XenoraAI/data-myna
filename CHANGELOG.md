@@ -34,6 +34,8 @@ Versions follow [semver](https://semver.org).
 - Predictions: averages are not added up, percentages stay within 0 to 100, losses can be forecast too, and you can ask up to 24 months ahead.
 - Predictions: below the chart you see each month with its estimate and range, the method, the months it rests on, and how far off it usually was. A poor forecast is called poor. The CSV file has the forecast too.
 - Predictions: the chart no longer shows the month that is still running twice. If the text names a figure that was not calculated, or no forecast could be made, the answer says so.
+- Where you select tables, they are a tree: each schema (in MySQL, MariaDB and MongoDB each database) with its tables under it. A click opens or closes it, its checkbox selects all its tables, and it shows how many are selected. Those with selected tables come first and are open.
+- All or Selected, above the tables, shows every table or only the selected ones. The search also finds schemas, says how many match, and the checkbox of a schema then selects only its matches.
 - MongoDB: predictions work, in Quick. The app itself looks at how a date is stored: as a date, as text or as a number. If text such as 03/04/2026 does not show whether the day or the month is first, it asks instead of guessing. Documents without a readable date are counted and named.
 - MongoDB: in a prediction, a list inside a document (the items of an order) does not count the document twice.
 - MongoDB: Investigate says that it does not work there yet, with a button that asks the same question in Quick. A query that takes too long says what to do.

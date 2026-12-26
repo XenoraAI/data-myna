@@ -765,7 +765,7 @@ test("it is clear that questions use only the selected tables", async () => {
   await expect(main.getByRole("heading", { name: "Select collections to ask questions about" })).toBeVisible();
   await expect(main.getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveText(["1. Connection", "2. Collections and context", "3. Answers"]);
   await expect(main.getByText("The AI uses only the selected collections to answer your questions. The SQL Editor can still use every collection.")).toBeVisible();
-  await expect(main.getByText("1 of 1 selected", { exact: true })).toBeVisible();
+  await expect(main.getByText("1 of 1 selected", { exact: true }).first()).toBeVisible();
   await all.click();
   for (const button of ["Continue", "Finish"]) {
     await main.getByRole("button", { name: button }).click();
@@ -1284,6 +1284,10 @@ test("tables and context of a large database with several schemas", async () => 
     await page.getByRole("radio", { name: "Connection string" }).click();
     await page.getByLabel("Connection string", { exact: true }).last().fill(url.toString());
     await page.getByRole("button", { name: "Connect", exact: true }).click();
+    // Two large schemas and nothing selected: both are closed, so that they are seen first.
+    const tree = page.getByRole("tree", { name: "Tables" }), node = (name: string) => tree.getByRole("treeitem", { name, exact: true }).getByRole("button").first(), finance = node("finance_reporting_and_planning");
+    await expect(tree.getByRole("treeitem")).toHaveCount(2);
+    await finance.click();
     await page.getByRole("checkbox", { name: /number_13$/ }).check();
     await finish("Large");
     await nav("Data sources");
@@ -1291,6 +1295,8 @@ test("tables and context of a large database with several schemas", async () => 
     await page.getByRole("tab", { name: "Tables and context" }).click();
     await expect(page.getByText("1 of 561 selected", { exact: true })).toBeVisible();
     await shot("72-large");
+    await expect(finance).toHaveAttribute("aria-expanded", "true"); // it has the selected table
+    await node("public").click();
     // The list stays where it is, so that the next one can be ticked.
     const box = (n: number) => page.getByRole("checkbox", { name: new RegExp(`number_${n}$`) });
     await box(40).scrollIntoViewIfNeeded();
@@ -1313,6 +1319,7 @@ test("tables and context of a large database with several schemas", async () => 
     await page.getByLabel("What c129 means").pressSequentially("The last one of them");
     console.log("20 letters in ms", Date.now() - typed);
     await page.getByLabel("Find a table").fill("");
+    await expect(node("public")).toHaveAttribute("aria-expanded", "true"); // as before the search
     await shot("73-large-open");
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Changes saved")).toBeVisible();
@@ -1345,6 +1352,145 @@ test("tables and context of a large database with several schemas", async () => 
     await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
     await expect(page.getByRole("button", { name: /Large/ })).toHaveCount(0);
   } finally { onServer(`drop database if exists ${name} with (force)`); }
+});
+
+test("tables are a tree of their schemas", async () => {
+  // No server is asked: 5,000 tables in 200 schemas, and later one schema.
+  const name = (i: number) => `team_${String(i).padStart(3, "0")}`;
+  const table = (schema: string, t: string, comment = "") => ({ id: `${schema}.${t}`, schema, name: t, kind: "table", rowCount: 1200, comment, columns: [{ name: "id", nativeType: "int", dataType: "integer", isPrimaryKey: true, foreignKey: null, comment: "" }] });
+  const many = Array.from({ length: 200 }, (_, i) => Array.from({ length: 25 }, (_, k) => table(name(i), k ? `table_${String(k).padStart(2, "0")}` : "orders", k ? "" : "One row per order"))).flat();
+  const long = "a_schema_with_a_name_that_is_much_longer_than_anybody_would_like_to_read_or_to_type_again";
+  many.push(table(long, "and_a_table_with_a_name_that_is_much_longer_than_anybody_would_like_to_read_or_to_type"));
+  let tables = many, selected: object = { "team_050.orders": {}, "team_050.table_07": {}, "team_120.table_03": { description: "Third" } };
+  await page.route((u) => /\/(schema|context)$|\/datasources\/[^/]+$/.test(u.pathname), async (route) => {
+    const at = new URL(route.request().url()).pathname;
+    if (at.endsWith("/schema")) return route.fulfill({ json: { dialect: "postgres", defaultSchema: "public", schemas: [], tables } });
+    if (at.endsWith("/context")) return route.fulfill({ json: { text: "", context: { tables: selected }, kept: {} } });
+    const r = await route.fetch();
+    return route.fulfill({ response: r, json: { ...(await r.json()), connector: "postgres", connection: { mode: "fields", host: "db.example.com", port: "5432", database: "shop", username: "ann", hasPassword: true } } });
+  });
+  const main = page.getByRole("main"), tree = main.getByRole("tree", { name: "Tables" }), node = (n: string) => tree.getByRole("treeitem", { name: n, exact: true }), knob = (n: string) => node(n).getByRole("button").first(), roots = tree.locator("> li");
+  const dark = async (n: string) => { await shot(n); await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(`${n}-dark`); await page.evaluate(() => document.documentElement.classList.remove("dark")); };
+  const open = async () => { await nav("Data sources"); await page.getByRole("button", { name: "Settings for Sample shop" }).click(); await page.getByRole("tab", { name: "Tables and context" }).click(); await expect(tree).toBeVisible(); };
+  let from = Date.now();
+  await open();
+  console.log("5,000 tables shown in ms", Date.now() - from);
+  // Every schema once. Those with selected tables come first and are open, their selected tables first.
+  await expect(roots).toHaveCount(201);
+  await expect(tree.getByRole("treeitem", { expanded: true })).toHaveCount(2);
+  expect(await roots.evaluateAll((all) => all.slice(0, 4).map((x) => x.ariaLabel))).toEqual(["team_050", "team_120", long, "team_000"]);
+  expect(await node("team_050").getByRole("treeitem").evaluateAll((all) => all.slice(0, 3).map((x) => x.ariaLabel))).toEqual(["orders, team_050", "table_07, team_050", "table_01, team_050"]);
+  await expect(knob("team_050")).toContainText("2 of 25 selected");
+  await expect(node("team_050").getByRole("group")).not.toContainText("team_050"); // not said again in every row
+  await dark("110-schemas");
+  // Its checkbox: some, all, none.
+  const box = main.getByRole("checkbox", { name: "All of team_050" });
+  expect(await box.evaluate((x: HTMLInputElement) => x.indeterminate)).toBe(true);
+  await box.click();
+  await expect(knob("team_050")).toContainText("25 of 25 selected");
+  await box.click();
+  await expect(knob("team_050")).toContainText("0 of 25 selected");
+  await expect(roots.first()).toHaveAttribute("aria-label", "team_050"); // it stays where it is
+  await main.getByRole("button", { name: "Discard" }).click();
+  await expect(knob("team_050")).toContainText("2 of 25 selected");
+  // The name stays in view in a long schema.
+  await main.getByRole("checkbox", { name: "team_050.table_24" }).scrollIntoViewIfNeeded();
+  await expect(knob("team_050")).toBeInViewport();
+  // Only the selected ones, of every schema.
+  await main.getByRole("radio", { name: "Selected", exact: true }).click();
+  await expect(roots).toHaveCount(2);
+  await expect(tree.getByRole("treeitem", { level: 2 })).toHaveCount(3);
+  await dark("111-schemas-selected");
+  await main.getByRole("radio", { name: "All", exact: true }).click();
+  // Search: names of tables and of schemas. The checkbox takes only what matches.
+  const find = main.getByLabel("Find a table");
+  await find.fill("TABLE_03");
+  await expect(knob("team_001")).toContainText("1 of 25 match");
+  await expect(knob("team_199")).toHaveAttribute("aria-expanded", "true");
+  await expect(main.getByText("200 of 5,001 tables match. The checkbox of a schema selects only its matches.")).toBeVisible();
+  await main.getByRole("checkbox", { name: "The matches in team_001" }).click();
+  await dark("112-schemas-search");
+  await knob("team_002").click();
+  await expect(knob("team_002")).toHaveAttribute("aria-expanded", "false");
+  await find.fill("team_19");
+  await expect(roots).toHaveCount(10);
+  await find.fill("no such name");
+  await expect(main.getByText("No table matches.")).toBeVisible();
+  from = Date.now();
+  await find.fill("a");
+  await expect(roots).toHaveCount(201);
+  console.log("a search that matches all in ms", Date.now() - from);
+  expect(await tree.getByRole("treeitem", { level: 2 }).count()).toBeLessThan(400); // not all are drawn
+  await find.fill("");
+  await expect(tree.getByRole("treeitem", { expanded: true })).toHaveCount(2); // as before
+  await expect(knob("team_001")).toContainText("1 of 25 selected");
+  await main.getByRole("button", { name: "Discard" }).click();
+  // A great number asks first, and too many are said.
+  await main.getByRole("checkbox", { name: "All tables" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Select 5001 tables" }).click();
+  await expect(main.getByText("5,001 of 5,001 selected, at most 500")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await main.getByRole("button", { name: "Discard" }).click();
+  // Close all, open all.
+  await main.getByRole("button", { name: "Open all" }).click();
+  from = Date.now();
+  await expect(tree.getByRole("treeitem", { level: 2 })).toHaveCount(5001);
+  console.log("all open in ms", Date.now() - from);
+  await main.getByRole("button", { name: "Close all" }).click();
+  await expect(tree.getByRole("treeitem")).toHaveCount(201);
+  // With the keyboard: one step down, open, in, tick, back to the schema, close.
+  await find.focus();
+  await page.keyboard.press("Tab");
+  await main.getByRole("checkbox", { name: "All of team_050" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(main.getByRole("checkbox", { name: "All of team_120" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(knob("team_120")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(main.getByRole("checkbox", { name: "team_120.table_03" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  const orders = main.getByRole("checkbox", { name: "team_120.orders" });
+  await expect(orders).toBeChecked();
+  await expect(orders).toBeFocused();
+  await shot("113-schemas-keyboard");
+  const about = main.getByLabel("What is in this table?");
+  await about.focus();
+  await page.keyboard.press("Home");
+  await expect(about).toBeFocused(); // a field keeps its keys
+  await orders.focus();
+  await page.keyboard.press("Enter");
+  await expect(about).toHaveCount(0);
+  await page.keyboard.press("ArrowLeft");
+  await expect(main.getByRole("checkbox", { name: "All of team_120" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(knob("team_120")).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("End");
+  await expect(main.getByRole("checkbox", { name: "All of team_199" })).toBeInViewport();
+  await page.keyboard.press("Home");
+  await main.getByRole("button", { name: "Discard" }).click();
+  // The smallest window, with long names.
+  const size = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], was = w.getSize(); w.setSize(880, 560); return was; });
+  await knob(long).click();
+  await knob(long).scrollIntoViewIfNeeded();
+  await dark("114-schemas-small");
+  expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), size);
+  // Another look at the page as text and back: what was open is still open.
+  await main.getByRole("radio", { name: "Measures and rules" }).click();
+  await main.getByRole("radio", { name: "Tables" }).click();
+  await expect(knob(long)).toHaveAttribute("aria-expanded", "true");
+  // One schema is a root like any other, and open.
+  tables = [table("public", "orders", "One row per order"), table("public", "visits")];
+  selected = { orders: { description: "Orders" } };
+  await open();
+  await expect(roots).toHaveCount(1);
+  await expect(knob("public")).toContainText("1 of 2 selected");
+  await expect(node("public").getByRole("treeitem")).toHaveCount(2);
+  await expect(main.getByRole("button", { name: /^(Open|Close) all$/ })).toHaveCount(0);
+  await dark("115-one-schema");
+  await page.unrouteAll();
+  await nav("New question");
 });
 
 test("collections and context: fields inside fields", async () => {
@@ -1434,10 +1580,10 @@ test("MongoDB without a database name", async () => {
   await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.MONGO_WALK_ALL!);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Select collections to ask questions about" })).toBeVisible();
-  await expect(page.getByText(/^0 of \d+ selected$/)).toBeVisible(); // many: nothing is selected
+  await expect(page.getByText(/^0 of \d+ selected$/).first()).toBeVisible(); // many: nothing is selected
   await page.getByRole("checkbox", { name: "All of shop" }).check();
   await page.getByRole("checkbox", { name: "All of crm" }).check();
-  await expect(page.getByText(/^3 of \d+ selected$/)).toBeVisible();
+  await expect(page.getByText(/^3 of \d+ selected$/).first()).toBeVisible();
   await shot("79-mongodb-collections");
   await dark("79-mongodb-collections-dark");
   await finish("Everything");
@@ -1445,6 +1591,9 @@ test("MongoDB without a database name", async () => {
   await nav("Data sources");
   await page.getByRole("button", { name: "Settings for Everything" }).click();
   await page.getByRole("tab", { name: "Collections and context" }).click();
+  const tree = page.getByRole("tree", { name: "Collections" });
+  await expect(tree.getByRole("treeitem", { expanded: true })).toHaveCount(2); // the databases with selected collections
+  await tree.getByRole("button", { name: /^big/ }).click();
   await page.getByRole("checkbox", { name: "big.c001" }).check(); // only its name was read until now
   await expect(page.getByLabel("What v means")).toBeVisible();
   await page.getByLabel("What v means").fill("A number");
@@ -1623,7 +1772,7 @@ test("another database for the same source: choose its tables, refresh them, and
     await expect(page.getByRole("tab", { name: "Tables and context" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("status", { name: "Next step" })).toContainText("Connected to dm_walk_clinic.");
     await expect(page.getByRole("status", { name: "Next step" })).toContainText("Select the tables you want to ask about.");
-    await expect(page.getByText("0 of 2 selected", { exact: true })).toBeVisible();
+    await expect(page.getByText("0 of 2 selected", { exact: true }).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "New question", exact: true }).last()).toBeDisabled();
     await both("81-choose-again");
     await page.getByRole("checkbox", { name: "All tables" }).check();
@@ -1642,7 +1791,7 @@ test("another database for the same source: choose its tables, refresh them, and
     await expect(page.getByRole("alert")).toHaveCount(0); // said once
     await both("82-refresh");
     await said.getByRole("button", { name: "Remove" }).click();
-    await expect(page.getByText("1 of 2 selected", { exact: true })).toBeVisible();
+    await expect(page.getByText("1 of 2 selected", { exact: true }).first()).toBeVisible();
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByRole("alert")).toHaveCount(0);
 
@@ -1656,7 +1805,7 @@ test("another database for the same source: choose its tables, refresh them, and
     await change(names[0]);
     await expect(page.getByRole("tab", { name: "Tables and context" })).toHaveAttribute("aria-selected", "true"); // nothing was written there, so nothing is asked
     await expect(said).toContainText("2 tables and what was written about them came back");
-    await expect(page.getByText("2 of 2 selected", { exact: true })).toBeVisible();
+    await expect(page.getByText("2 of 2 selected", { exact: true }).first()).toBeVisible();
     await both("84-back-again");
     await page.getByRole("main").getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();

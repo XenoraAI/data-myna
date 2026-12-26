@@ -9,7 +9,7 @@ const FIRST = 20;
 export type Target = { table: string; columns: string[] };
 
 interface Props {
-  name: string; info?: TableInfo; /** undefined: not selected */ spec?: TableText | null; kept?: TableText | null; fresh: boolean; open: boolean; busy: boolean; isNew: boolean; noun: string; showSchema: boolean;
+  name: string; info?: TableInfo; /** undefined: not selected */ spec?: TableText | null; kept?: TableText | null; fresh: boolean; open: boolean; busy: boolean; isNew: boolean; noun: string; /** Below its schema. */ tree: boolean;
   problems?: Problem[]; targets: Target[]; describeLabel: string;
   onSelect: (key: string, on: boolean) => void; onOpen: (key: string) => void; onChange: (key: string, change: (s: TableText) => TableText) => void; onDescribe: (key: string) => void;
 }
@@ -20,32 +20,34 @@ export const TableRow = memo(function TableRow(p: Props) {
   const selected = spec !== undefined, id = useId();
   const state = selected ? (t ? progress(t, spec, fresh) : { needs: false, label: "No longer in the database" }) : null;
   const about = selected ? aboutTable(t, spec, fresh) : t?.comment;
-  const size = t && [p.showSchema && t.schema, t.read !== false && `${t.columns.length} ${fieldOf(t)}${t.columns.length === 1 ? "" : "s"}`, t.rowCount !== null && t.rowCount >= 0 && `about ${t.rowCount.toLocaleString()} rows`, t.kind === "view" && "view"].filter(Boolean).join(", ");
+  const size = t && [t.read !== false && `${t.columns.length} ${fieldOf(t)}${t.columns.length === 1 ? "" : "s"}`, t.rowCount !== null && t.rowCount >= 0 && `about ${t.rowCount.toLocaleString()} rows`, t.kind === "view" && "view"].filter(Boolean).join(", ");
+  const below = p.tree ? about : [size, about].filter(Boolean).join(". ");
   const text = (
     <span className="min-w-0 flex-1">
-      <span className="block truncate font-medium" title={t?.id ?? name}>{t?.name ?? name}</span>
-      <span className="block truncate text-xs text-muted">{[size, about].filter(Boolean).join(". ")}</span>
+      <span className="block truncate font-medium" title={[t?.id ?? name, p.tree && size].filter(Boolean).join("\n")}>{t?.name ?? name}</span>
+      {!!below && <span className="block truncate text-xs text-muted">{below}</span>}
     </span>
   );
   const right = p.problems?.length ? <span className="text-bad">{t ? "Needs a change" : "No longer in the database"}</span>
     : selected ? <span className={state!.needs ? "text-warn" : "text-muted"}>{isNew && state!.label === "Not described yet" ? "New, not described yet" : state!.label}</span>
       : written(kept) ? <span className="text-muted">Descriptions kept</span> : isNew && <span className="font-medium text-accent">New</span>;
   return (
-    <li data-table={name} className="border-t [contain-intrinsic-size:auto_52px] [content-visibility:auto]">
-      <div className="flex items-stretch hover:bg-hover">
-        <div className="py-2 pl-3"><Checkbox label={name} checked={selected} disabled={busy} onChange={(on) => p.onSelect(name, on)} /></div>
+    <li data-table={name} {...(p.tree && { role: "treeitem", "aria-level": t ? 2 : 1, "aria-selected": selected, "aria-expanded": selected ? open : undefined, "aria-label": t ? `${t.name}, ${t.schema}` : name })}
+      className={cx("scroll-mt-22 scroll-mb-28 border-t [content-visibility:auto]", below ? "[contain-intrinsic-size:auto_52px]" : "[contain-intrinsic-size:auto_36px]")}>
+      <div data-line className="flex scroll-mt-22 scroll-mb-28 items-stretch hover:bg-hover">
+        <div className={cx("py-2", p.tree && t ? "pl-9" : "pl-3")}><Checkbox label={name} checked={selected} disabled={busy} onChange={(on) => p.onSelect(name, on)} /></div>
         {selected ? (
           <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => p.onOpen(name)} className="flex min-w-0 flex-1 items-center gap-3 py-2 pr-3 pl-2.5 text-left">
             {text}<span className="shrink-0 text-xs">{right}</span><ChevronDown className={cx("size-4 shrink-0 text-muted transition-transform", !open && "-rotate-90")} />
           </button>
         ) : <div onClick={() => !busy && p.onSelect(name, true)} className="flex min-w-0 flex-1 items-center gap-3 py-2 pr-3 pl-2.5">{text}<span className="shrink-0 text-xs">{right}</span></div>}
       </div>
-      {open && selected && <Body {...p} spec={spec} id={id} noun={noun} />}
+      {open && selected && <Body {...p} spec={spec} id={id} noun={noun} size={p.tree ? size : undefined} />}
     </li>
   );
 });
 
-function Body({ name, info, spec, fresh, busy, noun, problems, targets, describeLabel, onChange, onDescribe, id }: Props & { id: string }) {
+function Body({ name, info, spec, fresh, busy, noun, problems, targets, describeLabel, onChange, onDescribe, id, tree, size }: Props & { id: string; size?: string }) {
   const [all, setAll] = useState(false);
   const [more, setMore] = useState(false);
   const columns = columnsOf(info, spec!, fresh), shown = all ? columns : columns.slice(0, FIRST);
@@ -57,7 +59,8 @@ function Body({ name, info, spec, fresh, busy, noun, problems, targets, describe
     return { ...s, columns: next ? { ...s.columns, [column]: next } : rest };
   });
   return (
-    <fieldset id={id} disabled={busy} className="min-w-0 space-y-4 pt-1 pr-4 pb-4 pl-9.5">
+    <fieldset id={id} disabled={busy} className={cx("min-w-0 space-y-4 pt-1 pr-4 pb-4", tree ? "pl-15.5" : "pl-9.5")}>
+      {size && <p className="text-xs text-muted">{size}</p>}
       {!info && <p className="text-bad">This {noun} is no longer in the database. Unselect it: what was written about it is kept.</p>}
       <Field label={`What is in this ${noun}?`}>
         {(f) => <textarea id={f} rows={2} value={aboutTable(info, spec!, fresh)} placeholder="For example: one row per order, with cancelled orders too." onChange={(e) => onChange(name, (s) => ({ ...s, description: e.target.value }))} className="field" />}

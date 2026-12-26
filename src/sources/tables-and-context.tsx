@@ -1,11 +1,11 @@
 // Which tables the AI uses and what they mean, in one place with one "Save changes".
-import { RefreshCw, Sparkles, X } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ChevronRight, RefreshCw, Sparkles, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { YamlEditor } from "@/editor/code";
 import { api, ApiError, toError, type Changes, type DatasourceDetail, type Moved, type Schema, type TableInfo } from "@/lib/api";
 import { ai, currentSource, leaveNow, leaving, setUnsaved, view as screen } from "@/lib/state";
-import { Button, Checkbox, Confirm, ErrorNote, IconButton, Input, Segmented, Spinner } from "@/ui/primitives";
-import { keyOf, problems as findProblems, progress, same, toContext, toDraft, withoutGone, type Context, type Draft, type Loaded, type TableText } from "./context";
+import { Button, Checkbox, cx, Confirm, ErrorNote, IconButton, Input, Segmented, Spinner } from "@/ui/primitives";
+import { inOrder, keyOf, problems as findProblems, progress, same, startBranches, toContext, toDraft, withoutGone, type Branches, type Context, type Draft, type Loaded, type TableText } from "./context";
 import { AT_ONCE, describe as startDescribing, forgetJob, jobs, stopDescribing } from "./describing";
 import { MeasuresAndRules } from "./measures";
 import { MANY, MOST, nounOf } from "./table-picker";
@@ -47,6 +47,7 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
   const [draft, setDraft] = useState<Draft>();
   const [text, setText] = useState("");
   const [part, setPart] = useState<Part>(first);
+  const [branches, setBranches] = useState<Branches>();
   const [error, setError] = useState<ApiError>();
   const [losing, setLosing] = useState<{ why: string; go: () => Promise<void> }>();
   const [busy, setBusy] = useState(false);
@@ -61,8 +62,10 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
       setSchema(live); setFailed(undefined); saver?.current.onRead();
       if (now.current.dirty) return; // saving finds out that it changed
       start(l);
+      const whole = !!saver && !Object.keys(l.context.tables).length && live.tables.length <= MANY;
+      setBranches((was) => was ?? startBranches(live.tables, (t) => whole || Object.hasOwn(l.context.tables, keyOf(t, live.defaultSchema))));
       // A new source with few tables starts with all. With many the person picks, because the AI reads a description of each.
-      if (saver && !Object.keys(l.context.tables).length && live.tables.length <= MANY) setDraft({ ...toDraft(l), context: { ...l.context, tables: Object.fromEntries(live.tables.map((t) => [keyOf(t, live.defaultSchema), l.kept[keyOf(t, live.defaultSchema)] ?? {}])) } });
+      if (whole) setDraft({ ...toDraft(l), context: { ...l.context, tables: Object.fromEntries(live.tables.map((t) => [keyOf(t, live.defaultSchema), l.kept[keyOf(t, live.defaultSchema)] ?? {}])) } });
     }, (e) => setFailed(toError(e)));
   }, [s.id, s.updatedAt]);
   useEffect(() => {
@@ -74,7 +77,7 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
   if (saver) saver.current.data = async () => { throw failed ?? new ApiError(`The ${noun}s are still being read.`); };
   const wrong = useMemo(() => (draft && schema ? findProblems(draft, schema) : []), [draft, schema]);
   if (failed) return <div className="space-y-5">{files}<ErrorNote error={failed}>{!files && <Button small busy={refreshing} onClick={refresh}>Refresh</Button>}</ErrorNote></div>;
-  if (!schema || !draft || !saved) return <Spinner label={`Reading the ${noun}s`} />;
+  if (!schema || !draft || !saved || !branches) return <Spinner label={`Reading the ${noun}s`} />;
 
   const change = (f: (d: Draft) => Draft) => { setError(undefined); setDraft((d) => d && f(d)); };
   /** Runs it; a question from the engine becomes a dialog, and anything else the error below. */
@@ -134,7 +137,7 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
           <Button small icon={RefreshCw} busy={refreshing} disabled={locked} title={`Read the list of ${noun}s from the database again`} onClick={refresh}>Refresh</Button>
         </div>}
       </div>
-      {part === "tables" && <TablesPart {...{ s, schema, saved, draft, change, locked, dirty, noun, hasAi, wrong, news, onNews, describe, files, keep: saver && (() => saver.current.data!()) }} onRead={(t) => setSchema((x) => x && { ...x, tables: x.tables.map((o) => (o.id === t.id ? t : o)) })} />}
+      {part === "tables" && <TablesPart {...{ s, schema, saved, draft, change, branches, setBranches, locked, dirty, noun, hasAi, wrong, news, onNews, describe, files, keep: saver && (() => saver.current.data!()) }} onRead={(t) => setSchema((x) => x && { ...x, tables: x.tables.map((o) => (o.id === t.id ? t : o)) })} />}
       {part !== "tables" && describing && <Spinner label={`AI is describing your ${noun}s. You can change this afterwards.`} />}
       {part === "measures" && <MeasuresAndRules id={s.id} d={draft} busy={locked} problems={wrong} onChange={change} />}
       {part === "text" && !describing && <>
@@ -161,13 +164,15 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
 const undescribed = (c: Context) => Object.entries(c.tables).filter(([, t]) => [t, ...Object.values(t?.columns ?? {}).filter((x) => !x?.pii || x.pii === "none" || x.pii === "mask")].some((x) => !String(x?.description ?? "").trim())).map(([k]) => k);
 
 interface PartProps {
-  s: DatasourceDetail; schema: Schema; saved: Loaded; draft: Draft; change: (f: (d: Draft) => Draft) => void; locked: boolean; dirty: boolean; noun: string; hasAi: boolean;
+  s: DatasourceDetail; schema: Schema; branches: Branches; setBranches: (b: Branches) => void; saved: Loaded; draft: Draft; change: (f: (d: Draft) => Draft) => void; locked: boolean; dirty: boolean; noun: string; hasAi: boolean;
   wrong: ReturnType<typeof findProblems>; news?: News; onNews: (n?: News) => void; /** A collection got its fields. */ onRead: (t: TableInfo) => void; describe: (only?: string) => void; files?: ReactNode; /** While the source is being added: saves this step. */ keep?: () => Promise<void>;
 }
 
 function TablesPart(p: PartProps) {
-  const { schema, saved, draft, change, locked, dirty, noun, wrong } = p;
+  const { schema, saved, draft, change, locked, dirty, noun, wrong, branches } = p;
   const [q, setQ] = useState("");
+  const [only, setOnly] = useState<"all" | "selected">("all");
+  const [meanwhile, setMeanwhile] = useState<Record<string, boolean>>({}); // opened and closed while searching: afterwards it is as before
   const [open, setOpen] = useState<string>();
   const [asking, setAsking] = useState<string[]>();
   const list = useRef<HTMLUListElement>(null);
@@ -180,7 +185,8 @@ function TablesPart(p: PartProps) {
     const there = new Set(live.map((x) => x.key));
     return { live, gone: Object.keys(tables).filter((k) => !there.has(k)).map((key) => ({ key, t: undefined })) };
   }, [schema, tables]);
-  const manySchemas = useMemo(() => new Set(schema.tables.map((t) => t.schema)).size > 1, [schema]);
+  const tree = p.s.connector !== "files";
+  const schemas = useMemo(() => { const by = Map.groupBy(all.live, (x) => x.t!.schema); return new Map(inOrder(by.keys(), branches).map((name) => [name, by.get(name)!])); }, [all.live, branches.first]);
   // Many collections: only their names were read. Those that are selected get their fields one after the other.
   const missing = useRef(new Set<string>());
   const [unread, setUnread] = useState<ApiError>();
@@ -201,7 +207,7 @@ function TablesPart(p: PartProps) {
   const news = useMemo(() => new Set(p.news?.changes?.new), [p.news]);
 
   const find = q.trim().toLowerCase();
-  const shown = [...all.gone, ...all.live].filter((x) => (x.t?.id ?? x.key).toLowerCase().includes(find));
+  const shown = [...all.gone, ...all.live].filter((x) => (x.t?.id ?? x.key).toLowerCase().includes(find) && (only === "all" || Object.hasOwn(tables, x.key)));
   const on = shown.filter((x) => Object.hasOwn(tables, x.key)), off = shown.filter((x) => !Object.hasOwn(tables, x.key));
 
   const put = useCallback((keys: string[], select: boolean) => change((d) => {
@@ -230,21 +236,65 @@ function TablesPart(p: PartProps) {
     if (!m) return;
     moved.current = null;
     const byKeys = "tabbing" in document.documentElement.dataset;
-    row?.querySelector("input")?.focus({ preventScroll: true });
+    (row ?? m.near)?.querySelector("input")?.focus({ preventScroll: true }); // unticked among the selected ones, it is no longer there
     if (!row) return;
-    if (byKeys || shown.length <= 12) { row.scrollIntoView({ block: "nearest" }); return; }
+    if (byKeys || list.current!.querySelectorAll("[data-line]").length <= 12) { row.scrollIntoView({ block: "nearest" }); return; }
     let page = list.current!.parentElement;
     while (page && getComputedStyle(page).overflowY !== "auto") page = page.parentElement;
     if (page && m.near?.isConnected) page.scrollTop += m.near.getBoundingClientRect().top - m.top;
   }, [tables]);
 
-  const together = (some: typeof shown, name: string, on: boolean) => <li className="border-t bg-sunken px-3 py-1 text-xs font-medium"><Checkbox label={`All of ${name}, ${on ? "selected" : "not selected"}`} checked={on} disabled={locked} onChange={() => choose(some.filter((x) => x.t?.schema === name).map((x) => x.key), !on)}>{name}</Checkbox></li>;
-  const rows = (some: typeof shown, on: boolean) => some.map(({ key, t }, i) => <Fragment key={key}>
-    {noun === "collection" && manySchemas && t && t.schema !== some[i - 1]?.t?.schema && together(some, t.schema, on)}
-    <TableRow name={key} info={t} spec={Object.hasOwn(tables, key) ? tables[key] : undefined} kept={aside.current.get(key) ?? saved.kept[key] ?? saved.context.tables[key]} fresh={isFresh(key)} open={open === key} busy={locked}
-      isNew={!!t && news.has(t.id)} noun={noun} showSchema={manySchemas} problems={byTable.get(key)} targets={open === key ? targets : NONE} describeLabel={`${dirty ? "Save and describe" : "Describe"} this ${noun} with AI`}
-      onSelect={select} onOpen={toggle} onChange={edit} onDescribe={describeOne} />
-  </Fragment>);
+  const rows = (some: typeof shown) => some.map(({ key, t }) => (
+    <TableRow key={key} name={key} info={t} spec={Object.hasOwn(tables, key) ? tables[key] : undefined} kept={aside.current.get(key) ?? saved.kept[key] ?? saved.context.tables[key]} fresh={isFresh(key)} open={open === key} busy={locked}
+      isNew={!!t && news.has(t.id)} noun={noun} tree={tree} problems={byTable.get(key)} targets={open === key ? targets : NONE} describeLabel={`${dirty ? "Save and describe" : "Describe"} this ${noun} with AI`}
+      onSelect={select} onOpen={toggle} onChange={edit} onDescribe={describeOne} />));
+
+  // The tree: a schema (MySQL and MongoDB: a database), and in it its tables, the selected ones first.
+  const narrow = !!find || only === "selected";
+  const hits = Map.groupBy(tree ? [...on, ...off].filter((x) => x.t) : [], (x) => x.t!.schema);
+  let drawn = 0;
+  const nodes = [...schemas].filter(([name]) => hits.has(name)).map(([name, whole]) => {
+    const some = hits.get(name)!, isOpen = narrow ? meanwhile[name] ?? drawn < AT_FIRST : branches.open.has(name);
+    if (isOpen) drawn += some.length;
+    return { name, whole, some, isOpen };
+  });
+  const setNodes = (names: string[], yes: boolean) => {
+    if (narrow) return setMeanwhile((m) => ({ ...m, ...Object.fromEntries(names.map((n) => [n, yes])) }));
+    const next = new Set(branches.open);
+    for (const n of names) if (yes) next.add(n); else next.delete(n);
+    p.setBranches({ ...branches, open: next });
+  };
+  const anyClosed = nodes.some((n) => !n.isOpen);
+  const node = ({ name, whole, some, isOpen }: (typeof nodes)[number]) => {
+    const ticked = some.filter((x) => Object.hasOwn(tables, x.key)).length, chosen = narrow ? whole.filter((x) => Object.hasOwn(tables, x.key)).length : ticked, fresh = whole.filter((x) => news.has(x.t!.id)).length;
+    return (
+      <li key={`schema ${name}`} role="treeitem" aria-level={1} aria-expanded={isOpen} aria-label={name} className="border-t">
+        <div data-line className="sticky top-11 z-[4] scroll-mt-11 scroll-mb-28 bg-sunken"><div className="flex items-stretch hover:bg-hover">
+          <div className="py-1.5 pl-3"><Checkbox label={!narrow ? `All of ${name}` : `The ${find ? "matches" : "selected ones"} in ${name}`} checked={ticked === some.length} some={ticked > 0} disabled={locked} onChange={(yes) => choose(some.map((x) => x.key), yes)} /></div>
+          <button type="button" aria-expanded={isOpen} title={name} onClick={() => setNodes([name], !isOpen)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-3 pl-2 text-left">
+            <ChevronRight className={cx("size-4 shrink-0 text-muted transition-transform", isOpen && "rotate-90")} />
+            <span className="min-w-0 flex-1 truncate font-semibold">{name}</span>
+            <span className="shrink-0 text-xs text-muted tabular-nums">{fresh > 0 && <span className="font-medium text-accent">{fresh} new, </span>}{find ? `${some.length.toLocaleString()} of ${whole.length.toLocaleString()} match` : `${chosen.toLocaleString()} of ${whole.length.toLocaleString()} selected`}</span>
+          </button>
+        </div></div>
+        {isOpen && <ul role="group" aria-label={name}>{rows(some)}</ul>}
+      </li>
+    );
+  };
+  /** As in every tree: up and down, right opens, left closes, Enter opens and closes, Space ticks. Fields keep their keys. */
+  const keys = (e: KeyboardEvent) => {
+    const from = e.target as HTMLElement, line = from.closest("[data-line]");
+    if (!line || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const lines = [...list.current!.querySelectorAll("[data-line]")], i = lines.indexOf(line), knob = line.querySelector<HTMLElement>("button[aria-expanded]"), isOpen = knob?.ariaExpanded;
+    const to = (l?: Element | null) => { document.documentElement.dataset.tabbing = ""; l?.querySelector<HTMLElement>("input:enabled, button")?.focus({ preventScroll: true }); l?.scrollIntoView({ block: "nearest" }); };
+    const act: Record<string, (() => void) | undefined> = {
+      ArrowDown: () => to(lines[i + 1]), ArrowUp: () => to(lines[i - 1]), Home: () => to(lines[0]), End: () => to(lines.at(-1)),
+      ArrowRight: () => (isOpen === "false" ? knob!.click() : line.parentElement!.ariaLevel === "1" && to(lines[i + 1])),
+      ArrowLeft: () => (isOpen === "true" ? knob!.click() : to(line.closest("[role=group]")?.parentElement?.querySelector("[data-line]"))),
+      Enter: from instanceof HTMLInputElement ? () => knob?.click() : undefined,
+    };
+    if (act[e.key]) { e.preventDefault(); act[e.key]!(); }
+  };
   const selectAll = (yes: boolean) => choose(shown.filter((x) => x.t || !yes).map((x) => x.key), yes);
   function choose(keys: string[], yes: boolean) {
     const total = new Set([...Object.keys(tables), ...keys]).size;
@@ -253,6 +303,7 @@ function TablesPart(p: PartProps) {
     else put(keys, yes);
   }
   const count = Object.keys(tables).length;
+  const kind = ["mysql", "mariadb", "mongodb"].includes(p.s.connector) ? "database" : "schema";
   return (
     <>
       <NextStep {...p} selected={count} needing={needing} onDescribe={() => p.describe()} onRemoveGone={() => change((d) => withoutGone(d, schema))} />
@@ -261,15 +312,20 @@ function TablesPart(p: PartProps) {
       <div className="overflow-clip rounded-xl border">
         <div className="sticky top-0 z-[5] flex items-center gap-3 bg-sunken px-3 py-2">
           <Checkbox label={`All ${noun}s`} disabled={locked} checked={!!shown.length && !off.length} some={!!on.length} onChange={selectAll} />
-          <Input type="search" aria-label={`Find a ${noun}`} placeholder={`Find a ${noun}`} value={q} onChange={(e) => setQ(e.target.value)} className="h-7! max-w-64" />
-          <span className="ml-auto text-xs text-muted tabular-nums">{targets.length} of {schema.tables.length} selected</span>
+          <Input type="search" aria-label={`Find a ${noun}`} placeholder={tree ? `Find a ${noun} or ${kind}` : `Find a ${noun}`} value={q} onChange={(e) => { setQ(e.target.value); setMeanwhile({}); }} className="h-7! max-w-64 min-w-0" />
+          {tree && <Segmented label="Show" value={only} onChange={(v) => { setOnly(v); setMeanwhile({}); }} options={[{ value: "all", label: "All" }, { value: "selected", label: "Selected" }]} />}
+          {tree && nodes.length > 1 && <Button small variant="ghost" onClick={() => setNodes(nodes.map((n) => n.name), anyClosed)}>{anyClosed ? "Open all" : "Close all"}</Button>}
+          <span className={cx("ml-auto shrink-0 text-xs tabular-nums", count > MOST ? "text-bad" : "text-muted")}><span>{targets.length.toLocaleString()} of {schema.tables.length.toLocaleString()} selected</span>{count > MOST && `, at most ${MOST}`}</span>
         </div>
-        <ul ref={list} aria-label={noun === "table" ? "Tables" : "Collections"}>
-          {!!on.length && <li key=" on" className="border-t bg-sunken px-3 py-1.5 text-xs font-medium text-muted">Selected: the AI uses only these</li>}
-          {rows(on, true)}
-          {!!off.length && <li key=" off" className="border-t bg-sunken px-3 py-1.5 text-xs font-medium text-muted">Not selected: only the SQL Editor uses these</li>}
-          {rows(off, false)}
-          {!shown.length && <li key=" none" className="border-t px-3 py-2 text-muted">{schema.tables.length ? `No ${noun} matches.` : `This login sees no ${noun}s.`}</li>}
+        {tree && !!find && !!shown.length && <p className="border-t px-3 py-1.5 text-xs text-muted">{shown.length.toLocaleString()} of {schema.tables.length.toLocaleString()} {noun}s match. The checkbox of a {kind} selects only its matches.</p>}
+        <ul ref={list} role={tree ? "tree" : undefined} aria-multiselectable={tree || undefined} aria-label={noun === "table" ? "Tables" : "Collections"} onKeyDown={keys}>
+          {tree ? <>{rows(shown.filter((x) => !x.t))}{nodes.map(node)}</> : <>
+            {!!on.length && <li key=" on" className="border-t bg-sunken px-3 py-1.5 text-xs font-medium text-muted">Selected: the AI uses only these</li>}
+            {rows(on)}
+            {!!off.length && <li key=" off" className="border-t bg-sunken px-3 py-1.5 text-xs font-medium text-muted">Not selected: only the SQL Editor uses these</li>}
+            {rows(off)}
+          </>}
+          {!shown.length && <li key=" none" role={tree ? "none" : undefined} className="border-t px-3 py-2 text-muted">{!schema.tables.length ? `This login sees no ${noun}s.` : find ? `No ${noun} matches.` : `No ${noun} is selected.`}</li>}
         </ul>
       </div>
       {asking && <Confirm title={`Select ${asking.length} ${noun}s?`} action={`Select ${asking.length} ${noun}s`} onClose={() => setAsking(undefined)} onConfirm={() => put(asking, true)}
@@ -278,6 +334,8 @@ function TablesPart(p: PartProps) {
   );
 }
 const NONE: Target[] = [];
+/** While searching, schemas with hits open by themselves until this many tables are drawn. */
+const AT_FIRST = 300;
 
 /** One box that always says what to do next. What just happened is said here too. */
 function NextStep({ s, noun, selected, needing, dirty, locked, hasAi, wrong, news, onNews, onDescribe, onRemoveGone, keep }: PartProps & { selected: number; needing: number; onDescribe: () => void; onRemoveGone: () => void }) {

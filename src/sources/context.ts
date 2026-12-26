@@ -37,6 +37,14 @@ export function same(a: unknown, b: unknown): boolean {
 /** A table's name in the business context: with its schema, except in the default one. */
 export const keyOf = (t: TableInfo, defaultSchema: string) => (t.schema === defaultSchema ? t.name : t.id);
 
+/** The schemas in the list of tables: which come first and which are open at the start. The first ones stay first while the page is open, so that nothing jumps when a table is ticked. */
+export interface Branches { first: Set<string>; open: Set<string> }
+export function startBranches(tables: TableInfo[], selected: (t: TableInfo) => boolean): Branches {
+  const all = new Set(tables.map((t) => t.schema)), first = new Set(tables.filter(selected).map((t) => t.schema));
+  return { first, open: first.size ? new Set(first) : all.size === 1 || (all.size <= 3 && tables.length <= 30) ? all : new Set() };
+}
+export const inOrder = (names: Iterable<string>, { first }: Branches) => [...names].sort((a, b) => Number(first.has(b)) - Number(first.has(a)) || a.localeCompare(b));
+
 const some = (v: unknown) => !!String(v ?? "").trim();
 export interface ColumnRow { name: string; type: string; text: ColumnText; /** The database no longer has it. */ gone: boolean; /** Not in the text, so the AI does not know of it. */ out: boolean; hidden: boolean }
 
