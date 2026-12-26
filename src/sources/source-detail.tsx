@@ -1,6 +1,6 @@
 import { APP_NAME } from "@/lib/name";
 import { ArrowLeft, ChevronDown, FileSpreadsheet, MoreHorizontal, Pencil, RefreshCw, Undo2, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, toError, type ApiError, type Connection, type DatasourceDetail, type FilePreview, type Moved, type TestResult } from "@/lib/api";
 import { CURRENCIES } from "@/lib/nlsql/format";
 import { cannotChange, isReadOnly, TurnOffReadOnly } from "@/editor/confirm-changes";
@@ -141,15 +141,23 @@ function ConnectionTab({ s, done, onMoved }: Props & { onMoved: (m: Moved) => vo
   );
 }
 
+const EXAMPLES = `Revenue means paid orders only, without cancelled or returned ones.
+Our financial year starts in April, so Q1 is April to June.
+An active customer has ordered in the last 90 days.
+Leave out test accounts, whose names start with TEST.
+When I say "store", I mean a row in the branches table.`;
+
 function Answers({ s, done }: Props) {
   const [v, setV] = useState(s.settings);
+  const box = useRef<HTMLTextAreaElement>(null);
   const { busy, error, run } = useAction();
   const settings = ai.use();
   const currency = v.currency ?? s.currency;
   return (
     <div className="max-w-[560px] space-y-5">
-      <Field label="Instructions" hint="Rules for every answer, such as: revenue excludes cancelled orders; the year starts in April.">
-        {(id) => <textarea id={id} rows={5} maxLength={4000} value={v.instructions ?? ""} onChange={(e) => setV({ ...v, instructions: e.target.value })} className="field" />}
+      <Field label="Instructions" hint={<>Write one rule per line, in plain words. The AI reads them for every question on this data source. Hints from the Quality page are kept under {s.connector === "mongodb" ? "Collections" : "Tables"} and context, in Measures and rules.
+        {!v.instructions && <> <button type="button" onClick={() => { setV({ ...v, instructions: EXAMPLES }); box.current?.focus(); }} className="font-medium text-accent hover:underline">Insert examples</button></>}</>}>
+        {(id) => <textarea ref={box} id={id} rows={6} maxLength={4000} value={v.instructions ?? ""} placeholder={`For example:\n${EXAMPLES}`} onChange={(e) => setV({ ...v, instructions: e.target.value })} className="field placeholder:text-muted" />}
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Currency" hint="How money columns are shown. Nothing is converted.">{(id) => (

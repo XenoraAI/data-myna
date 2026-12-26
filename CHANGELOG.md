@@ -17,6 +17,7 @@ Versions follow [semver](https://semver.org).
 - One "Save changes" for tables and descriptions. The app asks before you leave with something unsaved, and does not overwrite what was changed somewhere else meanwhile.
 - "Describe with AI" also works for one table, says before how many AI requests it takes, and does all selected tables in one go, 40 with each request.
 - What you wrote about a table is kept when you unselect it, and comes back when you select it again. The AI does not get it in between.
+- The Instructions box on the Answers tab shows examples of what to write, and "Insert examples" puts them in the box to edit.
 - Refresh, a new button above the list of tables: it shows when the list was last read, and says which tables and columns are new or gone. The AI no longer gets tables, columns or verified questions that no longer fit the database.
 - Where you select tables, the app now says what that is for: the AI uses only the selected ones to answer questions. If it has no answer and some tables are not selected, the chat says so.
 - Passwords, connection strings and API keys have an eye button that shows what you typed.

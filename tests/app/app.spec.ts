@@ -483,7 +483,24 @@ test("add a CSV file and change a data source", async () => {
   await expect(page.getByRole("button", { name: /^shop_visits/ })).toBeVisible();
   await shot("13-context");
   await page.getByRole("tab", { name: "Answers" }).click();
-  await page.getByLabel("Instructions").fill("The week starts on Monday.");
+  const rules = page.getByLabel("Instructions"), insert = page.getByRole("button", { name: "Insert examples" });
+  const allShown = () => rules.evaluate((e: HTMLTextAreaElement) => e.scrollHeight <= e.clientHeight);
+  await expect(rules).toHaveAttribute("placeholder", /^For example:\nRevenue means paid orders only/);
+  await shot("76-instructions");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot("76-instructions-dark");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  await insert.press("Enter");
+  await expect(rules).toBeFocused();
+  await expect(rules).toHaveValue(/^Revenue means paid orders only[^]*branches table\.$/); // to edit, saved only with Save
+  await expect(insert).toHaveCount(0);
+  const wide = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], was = w.getSize(); w.setSize(880, 560); return was; });
+  expect(await allShown()).toBe(true);
+  await rules.fill("");
+  await expect(insert).toBeVisible();
+  await shot("76-instructions-small");
+  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), wide);
+  await rules.fill("The week starts on Monday.");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Saved", { exact: true }).last()).toBeVisible();
   await nav("Data sources");

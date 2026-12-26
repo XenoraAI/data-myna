@@ -42,7 +42,7 @@ export function MeasuresAndRules({ id, d, busy, problems, onChange }: { id: stri
           <Button icon={Plus} onClick={() => onChange((x) => ({ ...x, metrics: [...x.metrics, ["", {}]] }))}>Add a measure</Button>
         </section>
         <section className="space-y-3 border-t pt-5">
-          <div><h2 className="font-medium">Rules</h2><p className="text-muted">They apply to every question. Hints that you add on the Quality page are here too.</p></div>
+          <div><h2 className="font-medium">Rules</h2><p className="text-muted">They apply to every question, like the Instructions on the Answers tab, so write a rule in one of the two places. Hints that you add on the Quality page are here too.</p></div>
           {d.rules.map((r, i) => (
             <div key={i} className="flex items-center gap-2">
               <Input aria-label={`Rule ${i + 1}`} autoFocus={r === ""} value={ruleText(r)} placeholder="Revenue leaves out cancelled orders" onChange={(e) => onChange((x) => ({ ...x, rules: swap(x.rules, i, e.target.value) }))} />
