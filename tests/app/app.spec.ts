@@ -1237,6 +1237,62 @@ test("collections and context: fields inside fields", async () => {
   await expect(page.getByRole("button", { name: /Documents/ })).toHaveCount(0);
 });
 
+test("MongoDB without a database name", async () => {
+  test.skip(!process.env.MONGO_WALK_ALL, "set MONGO_WALK_ALL, a connection string without a database, whose user reads crm.orders, shop.orders, shop.eu.orders and more than 60 collections in big, to run it");
+  const dark = async (name: string) => { await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(name); await page.evaluate(() => document.documentElement.classList.remove("dark")); };
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: "MongoDB" }).click();
+  await expect(page.getByText("Leave blank for every database that this user may read.")).toBeVisible();
+  await shot("78-mongodb-fields");
+  await page.getByRole("radio", { name: "Connection string" }).click();
+  await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.MONGO_WALK_ALL!);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Select collections to ask questions about" })).toBeVisible();
+  await expect(page.getByText(/^0 of \d+ selected$/)).toBeVisible(); // many: nothing is selected
+  await page.getByRole("checkbox", { name: "All of shop" }).check();
+  await page.getByRole("checkbox", { name: "All of crm" }).check();
+  await expect(page.getByText(/^3 of \d+ selected$/)).toBeVisible();
+  await shot("79-mongodb-collections");
+  await dark("79-mongodb-collections-dark");
+  await page.getByRole("textbox", { name: "Name" }).fill("Everything");
+  await page.getByRole("checkbox", { name: /Let AI describe/ }).uncheck();
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await shot("80-mongodb-start");
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Settings for Everything" }).click();
+  await page.getByRole("tab", { name: "Collections and context" }).click();
+  await page.getByRole("checkbox", { name: "big.c001" }).check(); // only its name was read until now
+  await expect(page.getByLabel("What v means")).toBeVisible();
+  await page.getByLabel("What v means").fill("A number");
+  await shot("81-mongodb-context");
+  await dark("81-mongodb-context-dark");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Changes saved")).toBeVisible();
+  await page.getByRole("tab", { name: "Connection" }).click();
+  await page.getByRole("button", { name: "Choose from the server" }).click();
+  await expect(page.getByRole("radio", { name: /As the connection string says/ })).toBeChecked();
+  await shot("82-mongodb-choose");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await nav("SQL Editor");
+  await page.getByRole("button", { name: "Database crm" }).click();
+  await page.getByRole("button", { name: "Database big" }).click();
+  await page.getByRole("button", { name: "c002", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^v int/ })).toBeVisible();
+  await write(JSON.stringify({ database: "shop", collection: "eu.orders", pipeline: [] }));
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("Bonn")).toBeVisible();
+  await shot("83-mongodb-editor");
+  await dark("83-mongodb-editor-dark");
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Settings for Everything" }).click();
+  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
+  await expect(page.getByRole("button", { name: /Everything/ })).toHaveCount(0);
+});
+
 test("a real PostgreSQL database", async () => {
   test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
   await nav("Data sources");

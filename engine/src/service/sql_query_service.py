@@ -23,7 +23,7 @@ from adapters.mongo import guard as mongo_guard
 from common import config
 from common.logger import get_logger
 from domain.errors import ConnectionFailed, ConnectorError, NotFound
-from domain.models import ConnectionConfig, DataSource, SemanticContext
+from domain.models import ConnectionConfig, DataSource, SemanticContext, Table
 from domain.ports import DatabaseAdapter
 from llm import consent
 from llm.client import LlmClient, LLMOutputError, llm_config_id, provider_error
@@ -125,6 +125,28 @@ def choose_model(ds: DataSource, question: str, send_to: dict | None) -> dict | 
     return None
 
 
+def with_fields(adapter: DatabaseAdapter, live: list[Table], text: str | dict | None = None, tables=()) -> list[Table]:
+    """`live`, with the fields of the tables that this business context, or `tables` (ids), names. Only MongoDB with many
+    collections leaves them out at first."""
+    if all(t.read for t in live):
+        return live
+    try:
+        named = (text if isinstance(text, dict) else catalog.parse(text) if text else {}).get("tables") or {}
+    except ValueError:  # whoever uses the text says what is wrong with it
+        named = {}
+    ds = adapter.default_schema()
+    adapter.read_fields(live, {t.id for t in live if t.id in tables or catalog.table_key(t, ds) in named})
+    return live
+
+
+# In front of the schema, when one MongoDB source uses several databases.
+SEVERAL = """These collections are in several databases: each is written as database.collection here. EVERY query must name its database, on its own:
+{"database": "<database>", "collection": "<collection, without the database>", "pipeline": [...]}. One query reads ONE database: $lookup and
+$graphLookup reach only collections of that same database, and "from" is the collection's name alone. If a question needs collections of two
+databases together, say so in a clarification and offer what one of them can answer.
+"""
+
+
 def allowed_tables(adapter: DatabaseAdapter, cat: dict) -> set[str]:
     """What the guard compares names with. For loaded files it folds them to lower case, as DuckDB takes any case."""
     ids = catalog.allowed_ids(cat, adapter.default_schema())
@@ -189,7 +211,7 @@ class SqlQueryService:
 
     @staticmethod
     def get_semantic_layer(adapter: DatabaseAdapter, yaml_text: str, cache_key: str | None = None) -> SemanticContext:
-        live = live_schema(adapter, cache_key)
+        live = with_fields(adapter, live_schema(adapter, cache_key), yaml_text)
         ds = adapter.default_schema()
         if not yaml_text or not (cat := catalog.present(catalog.parse(yaml_text), live, ds))["tables"]:
             raise ConnectorError("NO_TABLES", NO_TABLES, WHERE)
@@ -198,7 +220,7 @@ class SqlQueryService:
             lambda: {r["name"] for r in _or_nothing(adapter, structure.routines, [])} if adapter.sqlglot_dialect else set()))
         cat = personal.with_marks(cat, p)
         ctx = SemanticContext(personal=p, catalog=cat, live=live, default_schema=ds, allowed=allowed_tables(adapter, cat),
-                              schema_text=catalog.render(cat, live, ds), glossary_text=catalog.glossary(cat))
+                              schema_text=("" if ds or adapter.sqlglot_dialect else SEVERAL) + catalog.render(cat, live, ds), glossary_text=catalog.glossary(cat))
         if cat.get("verified_queries"):  # one on a table that is not selected, or on what is gone, is no example
             ctx.catalog = {**cat, "verified_queries": [v for v in verified_of(cat) if fits(ctx, adapter.sqlglot_dialect, v["sql"])]}
         return ctx

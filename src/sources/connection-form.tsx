@@ -29,9 +29,9 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
     <div className="space-y-4">
       <Segmented label="How to connect" value={c.mode} onChange={(mode) => set({ mode })} options={[{ value: "fields", label: "Fields" }, { value: "uri", label: "Connection string" }]} />
       {c.mode === "uri" ? <>
-        <Field label="Connection string" hint={saved ? `Saved: ${c.uriDisplay ?? "hidden"}. Leave blank to keep it.` : "Encrypted on this computer."}>
+        <Field label="Connection string" hint={`${saved ? `Saved: ${c.uriDisplay ?? "hidden"}. Leave blank to keep it.` : "Encrypted on this computer."}${mongo ? " With a database name at its end, such as /shop, only that database is used. Without one, every database that this user may read." : ""}`}>
           {(id) => <SecretInput id={id} what="connection string" value={c.uri} onChange={(e) => set({ uri: e.target.value, chosenDatabase: "" })} className="font-mono"
-            placeholder={saved && c.uriDisplay ? "Saved. Paste a new one to replace it." : mongo ? "mongodb+srv://user:password@cluster.example.net/shop" : `${kind === "postgres" ? "postgresql" : kind === "sqlserver" ? "mssql" : kind}://user:password@host:${kindOf(kind)!.port}/shop`} />}
+            placeholder={saved && c.uriDisplay ? "Saved. Paste a new one to replace it." : mongo ? "mongodb+srv://user:password@cluster.example.net/" : `${kind === "postgres" ? "postgresql" : kind === "sqlserver" ? "mssql" : kind}://user:password@host:${kindOf(kind)!.port}/shop`} />}
         </Field>
         {saved && <div className="flex items-center gap-3">{c.chosenDatabase && <span>Database: <span className="font-medium">{c.chosenDatabase}</span></span>}<ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} /></div>}
       </> : <>
@@ -45,7 +45,7 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
           <Field label="Password" hint={saved && c.hasPassword ? "Leave blank to keep the saved one." : undefined}>
             {(id) => <SecretInput id={id} what="password" value={c.password} placeholder={saved && c.hasPassword ? "Saved. Type to replace it." : ""} onChange={(e) => set({ password: e.target.value })} />}
           </Field>
-          {saved ? text("Database", "database") : text("Database (optional)", "database", { hint: "Leave blank to choose after connecting." })}
+          {saved && !mongo ? text("Database", "database") : text("Database (optional)", "database", { hint: mongo ? "Leave blank for every database that this user may read." : "Leave blank to choose after connecting." })}
           {(kind === "postgres" || kind === "sqlserver") && (saved || c.database.trim()) && text("Schema", "defaultSchema")}
           {mongo && text("Sign-in database", "authSource")}
         </div>

@@ -28,6 +28,11 @@ export async function readCatalog(source: string, database = "", system = "", re
   reading.add(key);
   await into(catalogs, key, () => api.schema(source, { refresh, database, system }));
 }
+/** The fields of a collection of which only the name was read. */
+export async function readFields(source: string, database: string, id: string) {
+  const table = await api.fields(source, id, database), key = keyOf(source, database);
+  catalogs.set((all) => (all[key]?.data ? { ...all, [key]: { data: { ...all[key].data, tables: all[key].data.tables.map((t) => (t.id === id ? table : t)) } } } : all));
+}
 export async function readDatabases(source: string, refresh = false) {
   const key = `databases ${source}`;
   if (!refresh && (databases.get()[source]?.data || reading.has(key))) return;

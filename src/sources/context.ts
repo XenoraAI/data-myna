@@ -49,7 +49,7 @@ export function columnsOf(t: TableInfo | undefined, spec: TableText | null, fres
     return { name, type, text, gone, out, hidden: out || (!!text.pii && text.pii !== "mask" && text.pii !== "none") };
   };
   return [
-    ...(t ? Object.keys(texts).filter((c) => !there.has(c)).map((c) => row(c, "", "", true)) : []),
+    ...(t && t.read !== false ? Object.keys(texts).filter((c) => !there.has(c)).map((c) => row(c, "", "", true)) : []),
     ...(t?.columns.map((c) => row(c.name, c.nativeType, c.comment || (c.isPrimaryKey ? "Primary key" : ""), false)) ?? []),
   ];
 }
@@ -60,6 +60,7 @@ export const aboutTable = (t: TableInfo | undefined, spec: TableText | null, fre
 export function progress(t: TableInfo | undefined, spec: TableText | null, fresh: boolean): { needs: boolean; label: string } {
   const columns = columnsOf(t, spec, fresh).filter((c) => !c.hidden), done = columns.filter((c) => some(c.text.description));
   const itself = some(aboutTable(t, spec, fresh)), all = done.length === columns.length;
+  if (t?.read === false) return { needs: true, label: "Fields not read yet" };
   if (itself && all) return { needs: false, label: "Described" };
   if (!itself && done.every((c) => c.text.description === "Primary key")) return { needs: true, label: "Not described yet" };
   return { needs: true, label: all ? `The ${t?.kind === "collection" ? "collection" : "table"} is not described` : `${done.length} of ${columns.length} ${fieldOf(t)}s described` };
@@ -73,15 +74,17 @@ export interface Problem { /** Where it is shown: a table, or "metric 0". */ at:
 
 export function problems(d: Draft, schema: Schema): Problem[] {
   const live = new Map(schema.tables.map((t) => [keyOf(t, schema.defaultSchema), new Set(t.columns.map((c) => c.name))]));
+  const unread = new Set(schema.tables.filter((t) => t.read === false).map((t) => keyOf(t, schema.defaultSchema)));
   const found: Problem[] = [];
   for (const [table, spec] of Object.entries(d.context.tables)) {
     const has = live.get(table);
     if (!has) { found.push({ at: table, table, text: `${table} is no longer in the database.` }); continue; }
+    if (unread.has(table)) continue;
     for (const [column, c] of Object.entries(spec?.columns ?? {})) {
       if (!has.has(column)) found.push({ at: table, table, column, text: `${table}: ${column} is no longer in the database.` });
       else if (c?.joins) {
         const dot = c.joins.lastIndexOf(".");
-        if (!live.get(c.joins.slice(0, dot))?.has(c.joins.slice(dot + 1))) found.push({ at: table, table, column, text: `${table}: ${column} joins to ${c.joins}, which is not in the database.` });
+        if (!unread.has(c.joins.slice(0, dot)) && !live.get(c.joins.slice(0, dot))?.has(c.joins.slice(dot + 1))) found.push({ at: table, table, column, text: `${table}: ${column} joins to ${c.joins}, which is not in the database.` });
       }
     }
   }

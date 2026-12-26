@@ -298,10 +298,11 @@ export function EditorScreen({ shown }: { shown: boolean }) {
   };
 
   const own = known.find((d) => d.own)?.name;
-  const database = place.database || own || source?.name || "";
+  const database = place.database || own || (mongo && known.length ? "All databases" : source?.name) || "";
   const never = source ? cannotChange(source.connector) : "";
   const readOnly = !!never || (!!source && isReadOnly(source, place.database!));
-  const elsewhere = !!place.database || !!place.schema; // AI knows only the source's own place
+  const all = mongo && !!known.length && !own; // the source uses every database, and a query of the AI names its own
+  const elsewhere = !all && (!!place.database || !!place.schema); // AI knows only the source's own place
   const names = found?.schemas.filter((s) => !s.system || system || s.name === place.schema)
     .sort((a, b) => Number(b.name === found.defaultSchema) - Number(a.name === found.defaultSchema)) ?? [];
   const badge = source && (readOnly ? (
@@ -328,7 +329,7 @@ export function EditorScreen({ shown }: { shown: boolean }) {
             className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-hover disabled:hover:bg-transparent"><Database className="size-3.5 shrink-0 text-muted" />
             <span className="truncate">{database}{source?.connector === "postgres" && schema && <span className="text-muted"> / {schema.defaultSchema}</span>}</span><ChevronDown className="size-3 shrink-0 text-muted" /></button>}
             groups={[{ heading: source?.connector === "postgres" ? `Schema in ${database}` : "", items: source?.connector === "postgres" ? names.map((s) => ({ label: s.name, note: !place.database && s.name === found!.defaultSchema ? "default" : undefined, checked: s.name === schema!.defaultSchema, onSelect: () => move({ ...place, schema: s.name === found!.defaultSchema ? "" : s.name }) })) : [] },
-              { heading: "Database", items: known.filter((d) => !d.system || system || d.own || d.name === place.database).sort((a, b) => Number(b.own) - Number(a.own)).map((d) => ({ label: d.name, note: d.own ? "default" : undefined, checked: d.name === database, onSelect: () => move({ database: d.own ? "" : d.name, schema: "" }) })) }]} />
+              { heading: "Database", items: [...(all ? [{ label: "All databases", note: "default", checked: !place.database, onSelect: () => move({ database: "", schema: "" }) }] : []), ...known.filter((d) => !d.system || system || d.own || d.name === place.database).sort((a, b) => Number(b.own) - Number(a.own)).map((d) => ({ label: d.name, note: d.own ? "default" : undefined, checked: d.name === database, onSelect: () => move({ database: d.own ? "" : d.name, schema: "" }) }))] }]} />
           {badge}
         </div>}
         {source ? <Panel source={source} place={place} version={version} catalog={catalog} onRefresh={() => load(source.id)} onOpen={openQuery} onObject={openObject}

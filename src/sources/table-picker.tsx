@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type { Connector, TableInfo } from "@/lib/api";
 import { Checkbox, Input } from "@/ui/primitives";
 
@@ -27,17 +27,24 @@ export function TablePicker({ noun, tables, chosen, onChange }: { noun: string; 
         <span className="ml-auto text-xs text-muted tabular-nums">{chosen.size} of {tables.length} selected</span>
       </div>
       <ul className="max-h-[42vh] overflow-y-auto py-1">
-        {shown.map((t) => (
-          <li key={t.id} className="px-3 py-1.5 hover:bg-hover">
+        {shown.map((t, i) => <Fragment key={t.id}>
+          {noun === "collection" && schemas && t.schema !== shown[i - 1]?.schema && <Database name={t.schema} ids={shown.filter((x) => x.schema === t.schema).map((x) => x.id)} chosen={chosen} set={set} />}
+          <li className="px-3 py-1.5 hover:bg-hover">
             <Checkbox checked={chosen.has(t.id)} onChange={(on) => set([t.id], on)}>
               <span className="font-medium">{schemas && <span className="font-normal text-muted">{t.schema}.</span>}{t.name}</span>
-              <span className="ml-2 text-xs text-faint">{t.columns.length} columns{t.rowCount !== null && t.rowCount >= 0 && `, about ${t.rowCount.toLocaleString()} rows`}{t.kind === "view" && ", view"}</span>
+              <span className="ml-2 text-xs text-faint">{t.read !== false && `${t.columns.length} ${noun === "collection" ? "field" : "column"}s`}{t.rowCount !== null && t.rowCount >= 0 && `, about ${t.rowCount.toLocaleString()} rows`}{t.kind === "view" && ", view"}</span>
               {t.comment && <span className="block truncate text-xs text-muted">{t.comment}</span>}
             </Checkbox>
           </li>
-        ))}
+        </Fragment>)}
         {!shown.length && <li className="px-3 py-2 text-muted">{tables.length ? `No ${noun} matches.` : `This login sees no ${noun}s.`}</li>}
       </ul>
     </div>
   );
+}
+
+/** The heading above the collections of one database, which selects them all. */
+function Database({ name, ids, chosen, set }: { name: string; ids: string[]; chosen: Set<string>; set: (ids: string[], on: boolean) => void }) {
+  const picked = ids.filter((i) => chosen.has(i)).length;
+  return <li className="border-y bg-sunken px-3 py-1.5 text-xs font-medium"><Checkbox label={`All of ${name}`} checked={picked === ids.length} some={picked > 0} onChange={(on) => set(ids, on)}>{name}</Checkbox></li>;
 }

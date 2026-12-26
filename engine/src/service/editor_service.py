@@ -21,6 +21,7 @@ from adapters.row_edits import Table
 from common import cancel, config
 from domain.errors import ConnectorError
 from domain.models import WRITABLE, DataSource, read_only
+from domain.models import Table as Table_
 from files import export
 from llm.client import LlmClient, LLMOutputError
 from llm.consent import own_model
@@ -32,7 +33,7 @@ from security.statements import Change
 from service import schema_cache
 from service.datasource_service import DatasourceService
 from service.schema_cache import live_schema
-from service.sql_query_service import SqlQueryService
+from service.sql_query_service import SqlQueryService, with_fields
 
 MAX_STATEMENTS = 1000
 CONFIRM_SECONDS = 300
@@ -134,7 +135,19 @@ class EditorService:
                 live = adapter.system_tables(system)
             else:
                 live = live_schema(adapter, key, fresh=refresh)
+                if not adapter.database:
+                    with_fields(adapter, live, ds.semantic_yaml)
         return {"dialect": adapter.sqlglot_dialect or "mongodb", "defaultSchema": adapter.default_schema(), "schemas": schemas, "tables": live}
+
+    def fields(self, tenant_id: str, ds_id: str, table: str, database: str = "") -> Table_:
+        """One collection with its fields, for those that schema() only named."""
+        ds, adapter = self._open(tenant_id, ds_id, database)
+        with self._watch(ds, adapter):
+            live = live_schema(adapter, f"{tenant_id}:{ds_id}" + (f":tables:{adapter.database}" if adapter.database else ""))
+            found = next((t for t in with_fields(adapter, live, tables={table}) if t.id == table), None)
+        if not found:
+            raise ConnectorError("NO_FIELDS", f"The fields of {table} could not be read.", "This login may not read it, or it is gone. Refresh the list.")
+        return found
 
     def objects(self, tenant_id: str, ds_id: str, kind: str, database: str = "") -> list[dict]:
         ds, adapter = self._sql(tenant_id, ds_id, database)

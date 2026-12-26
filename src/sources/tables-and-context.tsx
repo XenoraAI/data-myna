@@ -1,8 +1,8 @@
 // Which tables the AI uses and what they mean, in one place with one "Save changes".
 import { RefreshCw, Sparkles, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { YamlEditor } from "@/editor/code";
-import { api, toError, type ApiError, type Changes, type DatasourceDetail, type Moved, type Schema } from "@/lib/api";
+import { api, toError, type ApiError, type Changes, type DatasourceDetail, type Moved, type Schema, type TableInfo } from "@/lib/api";
 import { ai, currentSource, leaveNow, leaving, setUnsaved, view as screen } from "@/lib/state";
 import { Button, Checkbox, Confirm, ErrorNote, IconButton, Input, Segmented, Spinner } from "@/ui/primitives";
 import { keyOf, problems as findProblems, progress, same, toContext, toDraft, withoutGone, type Context, type Draft, type Loaded, type TableText } from "./context";
@@ -24,7 +24,7 @@ export function newsLines({ moved, changes }: News, noun: string): string[] {
   if (moved) {
     lines.push(`Connected to ${moved.database}. Its ${noun}s were read just now.`);
     if (moved.back) lines.push(`${plural(moved.back, noun)} and what was written about ${moved.back === 1 ? "it" : "them"} came back from the last time.`);
-    if (moved.stayed) lines.push(`${plural(moved.stayed, noun)} ${moved.stayed === 1 ? "is" : "are"} in both databases with the same columns, so ${moved.stayed === 1 ? "it stays" : "they stay"} selected, with ${moved.stayed === 1 ? "its" : "their"} descriptions.`);
+    if (moved.stayed) lines.push(`${plural(moved.stayed, noun)} ${moved.stayed === 1 ? "is" : "are"} ${noun === "collection" ? "there too with the same fields" : "in both databases with the same columns"}, so ${moved.stayed === 1 ? "it stays" : "they stay"} selected, with ${moved.stayed === 1 ? "its" : "their"} descriptions.`);
   }
   if (changes) {
     if (changes.new.length) lines.push(`New: ${names(changes.new)}.`);
@@ -123,7 +123,7 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
           <Button small icon={RefreshCw} busy={refreshing} disabled={locked} title={`Read the list of ${noun}s from the database again`} onClick={refresh}>Refresh</Button>
         </div>}
       </div>
-      {part === "tables" && <TablesPart {...{ s, schema, saved, draft, change, locked, dirty, noun, hasAi, wrong, news, onNews, describe, files }} />}
+      {part === "tables" && <TablesPart {...{ s, schema, saved, draft, change, locked, dirty, noun, hasAi, wrong, news, onNews, describe, files }} onRead={(t) => setSchema((x) => x && { ...x, tables: x.tables.map((o) => (o.id === t.id ? t : o)) })} />}
       {part !== "tables" && describing && <Spinner label={`AI is describing your ${noun}s. You can change this afterwards.`} />}
       {part === "measures" && <MeasuresAndRules id={s.id} d={draft} busy={locked} problems={wrong} onChange={change} />}
       {part === "text" && !describing && <>
@@ -151,7 +151,7 @@ const undescribed = (c: Context) => Object.entries(c.tables).filter(([, t]) => [
 
 interface PartProps {
   s: DatasourceDetail; schema: Schema; saved: Loaded; draft: Draft; change: (f: (d: Draft) => Draft) => void; locked: boolean; dirty: boolean; noun: string; hasAi: boolean;
-  wrong: ReturnType<typeof findProblems>; news?: News; onNews: (n?: News) => void; describe: (only?: string) => void; files?: ReactNode;
+  wrong: ReturnType<typeof findProblems>; news?: News; onNews: (n?: News) => void; /** A collection got its fields. */ onRead: (t: TableInfo) => void; describe: (only?: string) => void; files?: ReactNode;
 }
 
 function TablesPart(p: PartProps) {
@@ -170,6 +170,17 @@ function TablesPart(p: PartProps) {
     return { live, gone: Object.keys(tables).filter((k) => !there.has(k)).map((key) => ({ key, t: undefined })) };
   }, [schema, tables]);
   const manySchemas = useMemo(() => new Set(schema.tables.map((t) => t.schema)).size > 1, [schema]);
+  // Many collections: only their names were read. Those that are selected get their fields one after the other.
+  const missing = useRef(new Set<string>());
+  const [unread, setUnread] = useState<ApiError>();
+  useEffect(() => { missing.current.clear(); }, [p.s.updatedAt]);
+  const next = all.live.find((x) => x.t!.read === false && Object.hasOwn(tables, x.key) && !missing.current.has(x.t!.id))?.t!.id;
+  useEffect(() => {
+    if (!next) return;
+    let here = true;
+    api.fields(p.s.id, next).then((t) => { if (here) { setUnread(undefined); p.onRead(t); } }, (e) => { if (here) { missing.current.add(next); setUnread(toError(e)); } });
+    return () => { here = false; };
+  }, [next, p.s.id]);
   const targets: Target[] = useMemo(() => all.live.filter((x) => Object.hasOwn(tables, x.key)).map((x) => ({ table: x.key, columns: x.t!.columns.map((c) => c.name).filter((c) => !c.includes(".")) /* the engine reads table.column */ })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [all.live, Object.keys(tables).join("\n")]);
@@ -216,11 +227,12 @@ function TablesPart(p: PartProps) {
     if (page && m.near?.isConnected) page.scrollTop += m.near.getBoundingClientRect().top - m.top;
   }, [tables]);
 
-  const rows = (some: typeof shown) => some.map(({ key, t }) => (
-    <TableRow key={key} name={key} info={t} spec={Object.hasOwn(tables, key) ? tables[key] : undefined} kept={aside.current.get(key) ?? saved.kept[key] ?? saved.context.tables[key]} fresh={isFresh(key)} open={open === key} busy={locked}
+  const rows = (some: typeof shown) => some.map(({ key, t }, i) => <Fragment key={key}>
+    {noun === "collection" && manySchemas && t && t.schema !== some[i - 1]?.t?.schema && <li className="border-t bg-sunken py-1 pr-3 pl-9.5 text-xs font-medium">{t.schema}</li>}
+    <TableRow name={key} info={t} spec={Object.hasOwn(tables, key) ? tables[key] : undefined} kept={aside.current.get(key) ?? saved.kept[key] ?? saved.context.tables[key]} fresh={isFresh(key)} open={open === key} busy={locked}
       isNew={!!t && news.has(t.id)} noun={noun} showSchema={manySchemas} problems={byTable.get(key)} targets={open === key ? targets : NONE} describeLabel={`${dirty ? "Save and describe" : "Describe"} this ${noun} with AI`}
       onSelect={select} onOpen={toggle} onChange={edit} onDescribe={describeOne} />
-  ));
+  </Fragment>);
   const selectAll = (yes: boolean) => {
     const keys = shown.filter((x) => x.t || !yes).map((x) => x.key), total = new Set([...Object.keys(tables), ...keys]).size;
     setOpen(undefined);
@@ -232,6 +244,7 @@ function TablesPart(p: PartProps) {
     <>
       <NextStep {...p} selected={count} needing={needing} onDescribe={() => p.describe()} onRemoveGone={() => change((d) => withoutGone(d, schema))} />
       {p.files}
+      {unread && <ErrorNote error={unread} />}
       <div className="overflow-clip rounded-xl border">
         <div className="sticky top-0 z-[5] flex items-center gap-3 bg-sunken px-3 py-2">
           <Checkbox label={`All ${noun}s`} disabled={locked} checked={!!shown.length && !off.length} some={!!on.length} onChange={selectAll} />

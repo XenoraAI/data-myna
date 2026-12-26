@@ -3,6 +3,7 @@ checked against an allow-list of read-only stages."""
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from urllib.parse import quote_plus, unquote
 
@@ -32,6 +33,8 @@ _ENCODE = ("In a connection string, write these characters of a user name or pas
 READ_STAGES = {"$match", "$project", "$group", "$sort", "$limit", "$skip", "$unwind", "$lookup", "$count",
                "$addFields", "$set", "$unset", "$facet", "$bucket", "$bucketAuto", "$sortByCount",
                "$replaceRoot", "$replaceWith", "$sample", "$graphLookup", "$densify", "$fill", "$setWindowFields"}
+SYSTEM = ("admin", "local", "config")
+READ_ALL = 60  # up to this many collections, the fields of all are read at once; with more, only those that are needed
 # $unionWith reads another collection, also from inside $lookup / $facet pipelines.
 BANNED_ANYWHERE = {"$out", "$merge", "$unionWith", "$function", "$accumulator", "$where"}
 
@@ -102,7 +105,8 @@ def check_pipeline(pipeline) -> None:
 def guard(query, allowed: set[str] | None, db: str) -> str:
     """AI- or hand-written query -> canonical JSON. Read-only stages only, and only the allowed collections
     (ids are "db.collection"), including any $lookup / $graphLookup "from". allowed=None: any collection
-    (setup, before collections are chosen)."""
+    (setup, before collections are chosen). db: the database of the source, or "" when it uses all of them: then the
+    query names its own. A name may hold dots, so the database is never read out of the collection's."""
     spec = query
     if isinstance(query, str):
         try:
@@ -111,8 +115,13 @@ def guard(query, allowed: set[str] | None, db: str) -> str:
             raise ConnectorError("BAD_JSON", f'Query must be JSON {{"collection": ..., "pipeline": [...]}}: {e.msg}')
     if not isinstance(spec, dict) or not spec.get("collection") or not isinstance(spec["collection"], str):
         raise ConnectorError("BAD_PIPELINE", 'Query must be JSON {"collection": ..., "pipeline": [...]}.')
-    pipeline = spec.get("pipeline") or []
+    pipeline, named = spec.get("pipeline") or [], spec.get("database")
+    if named is not None and (not isinstance(named, str) or not named or "." in named):  # MongoDB allows no dot there
+        raise ConnectorError("BAD_PIPELINE", '"database" must be a name.')
+    if not named and not db:
+        raise ConnectorError("BAD_PIPELINE", 'This data source has several databases. Add "database": {"database": ..., "collection": ..., "pipeline": [...]}.')
     check_pipeline(pipeline)
+    at = named or db
     used = {spec["collection"]}
 
     def walk(node):
@@ -127,10 +136,15 @@ def guard(query, allowed: set[str] | None, db: str) -> str:
 
     walk(pipeline)
     # The catalog's bare "fs.files" stays as it is in allowed (the dot reads as a schema), so match that too.
-    bad = sorted(c for c in used if f"{db}.{c}" not in allowed and not ("." in c and c in allowed)) if allowed is not None else []
+    bad = sorted(c for c in used if f"{at}.{c}" not in allowed and not (at == db and "." in c and c in allowed)) if allowed is not None else []
+    # A source of one database keeps to it. Checked on its own: the bare "fs.files" of this database reads like a
+    # collection "files" in a database "fs".
+    if allowed is not None and db and at != db:
+        raise ConnectorError("UNSAFE", f"This data source uses only the database {db}.")
     if bad:
-        raise ConnectorError("UNSAFE", f"Collection not allowed: {', '.join(bad)}. Use only the collections in the schema.")
-    return json.dumps({"collection": spec["collection"], "pipeline": pipeline}, default=str)
+        where = f" in the database {at}" if named else ""
+        raise ConnectorError("UNSAFE", f"Collection not allowed: {', '.join(bad)}{where}. Use only the collections in the schema.")
+    return json.dumps({**({"database": named} if named else {}), "collection": spec["collection"], "pipeline": pipeline}, default=str)
 
 
 class MongoAdapter(DatabaseAdapter):
@@ -142,8 +156,25 @@ class MongoAdapter(DatabaseAdapter):
     def databases(self) -> list[dict]:
         with self._client() as client:
             own = self.default_schema()
-            names = {*(d["name"] for d in client.list_databases(nameOnly=True, authorizedDatabases=True)), own} - {""}
-        return [{"name": n, "system": n in ("admin", "local", "config"), "own": n == own} for n in sorted(names)]
+            names = {*self._names(client), own} - {""}
+        if not names:
+            raise ConnectorError("CANNOT_LIST", "This login may not list the databases.", "Enter the database name.")
+        return [{"name": n, "system": n in SYSTEM, "own": n == own} for n in sorted(names)]
+
+    @staticmethod
+    def _names(client) -> set[str]:
+        """The databases that this login may read, as the server lists them, or else as its own rights name them."""
+        try:
+            if names := {d["name"] for d in client.list_databases(nameOnly=True, authorizedDatabases=True)}:
+                return names
+        except OperationFailure as e:
+            if e.code in _AUTH_CODES:
+                raise
+        try:
+            rights = client.admin.command("connectionStatus", showPrivileges=True)["authInfo"].get("authenticatedUserPrivileges", [])
+        except OperationFailure:
+            return set()
+        return {p["resource"]["db"] for p in rights if p.get("resource", {}).get("db") and "find" in p.get("actions", [])}
 
     def default_schema(self) -> str:
         if self.database:
@@ -159,9 +190,6 @@ class MongoAdapter(DatabaseAdapter):
         else:
             hosts = c.host if c.srv else f"{c.host}:{c.port or 27017}"
         return f"{hosts.lower()}/{self.default_schema()}"
-
-    def nameless(self) -> bool:
-        return not self.default_schema()
 
     def _uri(self) -> str:
         c = self.cfg
@@ -307,9 +335,11 @@ class MongoAdapter(DatabaseAdapter):
                 with timed(steps["auth"]):
                     try:
                         info = client.server_info()
-                        result.needsDatabase = self.nameless()
-                        db = client.admin if result.needsDatabase else client[self._db_name(client)]
+                        whole = not self.default_schema()  # no name: every database that this login may read
+                        db = client.admin if whole else client[self._db_name(client)]
                         db.command("ping")
+                        own = sorted(self._names(client) - {*SYSTEM}) if whole else []
+                        result.needsDatabase = whole and not own
                     except OperationFailure as e:
                         err = self._auth_error(e)
                         steps["auth"].state, steps["auth"].detail = "failed", err.message
@@ -337,9 +367,9 @@ class MongoAdapter(DatabaseAdapter):
                     else:
                         steps["perm"].state = "passed"
                 with timed(steps["catalog"]):
-                    names = db.list_collection_names()
+                    names = own if whole else db.list_collection_names(authorizedCollections=True)
                     steps["catalog"].state = "passed" if names else "warning"
-                    steps["catalog"].detail = f"{len(names)} collections found"
+                    steps["catalog"].detail = f"{len(names)} {'database' if whole else 'collection'}{'' if len(names) == 1 else 's'} found"
             result.ok = True
             result.latencyMs = round((time.perf_counter() - t_start) * 1000)
         except ConnectorError as e:
@@ -357,39 +387,73 @@ class MongoAdapter(DatabaseAdapter):
         return result
 
     def introspect(self) -> list[Table]:
+        """With many collections only their names: see read_fields()."""
         with self._client() as client:
-            db = client[self._db_name(client)]
-            out, failed = [], None
-            for name in sorted(db.list_collection_names()):
-                if name.startswith("system."):
-                    continue
-                coll = db[name]
-                fields: dict[str, tuple[str, str, int]] = {}
-                n = 0
+            whole = not self.default_schema()
+            names = sorted(self._names(client) - {*SYSTEM}) if whole else [self._db_name(client)]
+            if not names:
+                raise ConnectorError("DB_MISSING", "This login may not list the databases.", "Enter the database name.")
+            failed: list[Exception] = []
+
+            def named(db: str) -> list[Table]:
                 try:
-                    for doc in coll.aggregate([{"$sample": {"size": max(10, min(self.cfg.sample_size, 100000))}}], maxTimeMS=30000):
-                        n += 1
-                        for k, v in self._flatten(doc):
-                            native, dt, seen = fields.get(k, (*_bson_type(v), 0))
-                            fields[k] = (native, dt, seen + 1)
-                except OperationFailure as e:  # no read right on this one, a broken view, too slow: keep the others
-                    if e.code in _AUTH_CODES:
-                        raise
-                    logger.warning("collection %s skipped: %s", name, (e.details or {}).get("codeName") or e.code)
-                    failed = e
-                    continue
-                try:
-                    count = coll.estimated_document_count()
-                except PyMongoError:
-                    count = None
-                t = Table(id=f"{db.name}.{name}", schema=db.name, name=name, kind="collection", rowCount=count)
-                for k, (native, dt, seen) in fields.items():
-                    t.columns.append(Column(name=k, nativeType=native, dataType=dt, nullable=seen < n,
-                                            isPrimaryKey=k == "_id"))
-                out.append(t)
-            if failed and not out:
-                raise failed
-            return out
+                    found = client[db].list_collection_names(authorizedCollections=True)
+                except OperationFailure as e:  # one database without access: keep the others
+                    self._skipped(db, e)
+                    failed.append(e)
+                    return []
+                return [Table(id=f"{db}.{n}", schema=db, name=n, kind="collection", rowCount=None, read=False)
+                        for n in sorted(found) if not n.startswith("system.")]
+
+            with ThreadPoolExecutor(8) as pool:
+                live = [t for some in pool.map(named, names) for t in some]
+            if 0 < len(live) <= READ_ALL:
+                failed += self._read(client, live, live)
+            if failed and not live:
+                raise failed[0]
+            return live
+
+    def read_fields(self, live: list[Table], ids: set[str]) -> None:
+        if todo := [t for t in live if t.id in ids and not t.read]:
+            with self._client() as client:
+                self._read(client, live, todo)
+
+    def _read(self, client, live: list[Table], todo: list[Table]) -> list[Exception]:
+        """Fields and sizes of `todo`. What cannot be read leaves `live`."""
+        def one(t: Table) -> Exception | None:
+            try:
+                self._sample(client[t.schema][t.name], t)
+            except OperationFailure as e:  # no read right on this one, a broken view, too slow: keep the others
+                self._skipped(t.id, e)
+                return e
+
+        with ThreadPoolExecutor(8) as pool:
+            failed = {t.id: e for t, e in zip(todo, pool.map(one, todo)) if e}
+        if failed:
+            live[:] = [t for t in live if t.id not in failed]
+        return list(failed.values())
+
+    @staticmethod
+    def _skipped(name: str, e: OperationFailure) -> None:
+        if e.code in _AUTH_CODES:
+            raise e
+        logger.warning("%s skipped: %s", name, (e.details or {}).get("codeName") or e.code)
+
+    def _sample(self, coll, t: Table) -> None:
+        fields: dict[str, tuple[str, str, int]] = {}
+        n = 0
+        for doc in coll.aggregate([{"$sample": {"size": max(10, min(self.cfg.sample_size, 100000))}}], maxTimeMS=30000):
+            n += 1
+            for k, v in self._flatten(doc):
+                native, dt, seen = fields.get(k, (*_bson_type(v), 0))
+                fields[k] = (native, dt, seen + 1)
+        try:
+            t.rowCount = coll.estimated_document_count()
+        except PyMongoError:
+            t.rowCount = None
+        t.columns = [Column(name=k, nativeType=native, dataType=dt, nullable=seen < n, isPrimaryKey=k == "_id")
+                     for k, (native, dt, seen) in fields.items()]
+        t.read = True
 
     @staticmethod
     def _flatten(doc: dict, prefix: str = "", depth: int = 0):
@@ -407,6 +471,8 @@ class MongoAdapter(DatabaseAdapter):
         except (ValueError, TypeError) as e:
             raise ConnectorError("BAD_JSON", f"Query must be JSON: {e}")
         coll, pipeline = spec.get("collection"), spec.get("pipeline", [])
+        if not (spec.get("database") or self.default_schema()):
+            raise ConnectorError("BAD_PIPELINE", 'Add "database".')
         if not coll:
             raise ConnectorError("BAD_PIPELINE", 'Add "collection".')
         check_pipeline(pipeline)
@@ -415,7 +481,7 @@ class MongoAdapter(DatabaseAdapter):
         # Ending the session ends its query on the server, and everybody may end their own. Closing the client does not.
         with self._client() as client, client.start_session() as own, \
                 cancel.stoppable(lambda: client.admin.command("killSessions", [own.session_id])):
-            docs = list(client[self._db_name(client)][coll].aggregate(pipeline, session=own, maxTimeMS=timeout_ms or 30000))
+            docs = list(client[spec.get("database") or self._db_name(client)][coll].aggregate(pipeline, session=own, maxTimeMS=timeout_ms or 30000))
         columns: list[str] = []
         for d in docs[:max_rows]:
             for k in d:

@@ -2,7 +2,7 @@
 import { ChevronDown, ChevronRight, Plus, Sparkles, X } from "lucide-react";
 import { memo, useId, useState, type ReactNode } from "react";
 import type { TableInfo } from "@/lib/api";
-import { Button, Checkbox, cx, Field, IconButton, Input, Select } from "@/ui/primitives";
+import { Button, Checkbox, cx, Field, IconButton, Input, Select, Spinner } from "@/ui/primitives";
 import { aboutTable, columnsOf, fieldOf, progress, written, type ColumnRow, type ColumnText, type Problem, type TableText } from "./context";
 
 const FIRST = 20;
@@ -20,7 +20,7 @@ export const TableRow = memo(function TableRow(p: Props) {
   const selected = spec !== undefined, id = useId();
   const state = selected ? (t ? progress(t, spec, fresh) : { needs: false, label: "No longer in the database" }) : null;
   const about = selected ? aboutTable(t, spec, fresh) : t?.comment;
-  const size = t && [p.showSchema && t.schema, `${t.columns.length} ${fieldOf(t)}${t.columns.length === 1 ? "" : "s"}`, t.rowCount !== null && t.rowCount >= 0 && `about ${t.rowCount.toLocaleString()} rows`, t.kind === "view" && "view"].filter(Boolean).join(", ");
+  const size = t && [p.showSchema && t.schema, t.read !== false && `${t.columns.length} ${fieldOf(t)}${t.columns.length === 1 ? "" : "s"}`, t.rowCount !== null && t.rowCount >= 0 && `about ${t.rowCount.toLocaleString()} rows`, t.kind === "view" && "view"].filter(Boolean).join(", ");
   const text = (
     <span className="min-w-0 flex-1">
       <span className="block truncate font-medium" title={t?.id ?? name}>{t?.name ?? name}</span>
@@ -62,6 +62,7 @@ function Body({ name, info, spec, fresh, busy, noun, problems, targets, describe
       <Field label={`What is in this ${noun}?`}>
         {(f) => <textarea id={f} rows={2} value={aboutTable(info, spec!, fresh)} placeholder="For example: one row per order, with cancelled orders too." onChange={(e) => onChange(name, (s) => ({ ...s, description: e.target.value }))} className="field" />}
       </Field>
+      {info?.read === false && <Spinner label={`Reading the ${field}s`} />}
       {!!columns.length && <div role="group" aria-label={`What do the ${field}s mean?`}>
         <p className="mb-1.5 font-medium">What do the {field}s mean?</p>
         <ul className="space-y-1.5">{shown.map((c) => <ColumnLine key={c.name} c={c} table={name} targets={targets} wrong={wrong(c.name)} onChange={(change) => set(c.name, change)} />)}</ul>

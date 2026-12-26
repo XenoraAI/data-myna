@@ -21,6 +21,8 @@ Versions follow [semver](https://semver.org).
 - Refresh, a new button above the list of tables: it shows when the list was last read, and says which tables and columns are new or gone. The AI no longer gets tables, columns or verified questions that no longer fit the database.
 - Where you select tables, the app now says what that is for: the AI uses only the selected ones to answer questions. If it has no answer and some tables are not selected, the chat says so.
 - Passwords, connection strings and API keys have an eye button that shows what you typed.
+- MongoDB: the database name is optional. Without one, in the fields or in the connection string, a data source has the collections of every database that the user may read, grouped by database. With one, it keeps to that database, as before. Saved data sources stay as they are; to change one, clear its Database field, or paste a connection string without a name.
+- MongoDB: with more than 60 collections, the app first reads only their names, and the fields when you select or open a collection.
 - MongoDB: when signing in fails, the app says in plain words what to check: a wrong user or password, special characters in a connection string, the sign-in database, or the IP access list of Atlas.
 - Counts no longer look like money: "Total tenants" is 2, not $2. Only a column that is clearly an amount gets the currency, in figures, tables and charts.
 

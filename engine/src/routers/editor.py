@@ -101,6 +101,11 @@ async def schema(ds_id: str, refresh: bool = False, database: str = "", system: 
     return await run(editor.schema, TENANT, ds_id, refresh, database, system)
 
 
+@router.get("/fields")
+async def fields(ds_id: str, table: str, database: str = ""):
+    return await run(editor.fields, TENANT, ds_id, table, database)
+
+
 @router.post("/read-only")
 async def read_only(ds_id: str, b: ReadOnlyBody):
     return to_api(await run(editor.set_read_only, TENANT, ds_id, b.database, b.on), detail=True)

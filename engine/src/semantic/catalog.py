@@ -14,6 +14,7 @@
 
 The catalog is the only source of meaning the LLM sees. The live DB supplies names and types,
 and every table/column/join the catalog names is checked against it (validate)."""
+import json
 import re
 
 import yaml
@@ -161,12 +162,42 @@ def carry(old: dict, fresh: dict) -> dict:
 
     def holds(m) -> bool:
         m = m if isinstance(m, dict) else {}
-        return set(m.get("tables") or []) <= set(tables) and not _names(m.get("sql"), [*gone, *lost])
+        return set(m.get("tables") or []) <= set(tables) and not _names(m.get("sql"), [*named, *lost])
 
     kept = {k: v for k, v in old.items() if k not in ("tables", "database")}
-    kept["rules"] = [r for r in kept.get("rules") or [] if not _names(r, gone)]
+    bare = {k.rpartition(".")[2] for k in tables}
+    named = [k for k in gone if k.rpartition(".")[2] not in bare]
+    kept["rules"] = [r for r in kept.get("rules") or [] if not _names(r, named)]
     kept["metrics"] = {k: m for k, m in (kept.get("metrics") or {}).items() if holds(m)}
     return {**fresh, **{k: v for k, v in kept.items() if v}, "tables": tables}
+
+
+def rehomed(cat: dict, was: str, now: str) -> dict:
+    """The same MongoDB context for a source that used the database `was` and uses `now`; "" stands for all of them.
+    With all of them, a collection has its database in front and a query names it."""
+    if bool(was) == bool(now):
+        return cat
+    lead = f"{was or now}."
+    name = (lambda k: f"{lead}{k}") if was else (lambda k: str(k).removeprefix(lead))
+
+    def query(sql):
+        try:
+            spec = json.loads(sql) if isinstance(sql, str) else dict(sql)
+            if was:
+                spec = {"database": was, **spec}
+            elif spec.get("database") == now:
+                del spec["database"]
+            return json.dumps(spec, ensure_ascii=False)
+        except (ValueError, TypeError):
+            return sql
+
+    out = {**cat, "tables": {name(k): {**(s or {}), "columns": {c: {**cs, "joins": name(cs["joins"])} if cs and cs.get("joins") else cs
+                                                                for c, cs in ((s or {}).get("columns") or {}).items()}} for k, s in cat["tables"].items()}}
+    if cat.get("metrics"):
+        out["metrics"] = {k: {**m, "tables": [name(t) for t in m["tables"]]} if isinstance(m, dict) and m.get("tables") else m for k, m in cat["metrics"].items()}
+    if cat.get("verified_queries"):
+        out["verified_queries"] = [{**v, "sql": query(v.get("sql"))} for v in cat["verified_queries"]]
+    return out
 
 
 def together(cat: dict, more: dict) -> dict:
@@ -201,7 +232,7 @@ def grown(text: str, before: dict[str, list[str]], live: list[Table], default_sc
     added = False
     for t in live:
         key = table_key(t, default_schema)
-        if key not in cat["tables"] or t.id not in before:
+        if key not in cat["tables"] or before.get(t.id) is None:
             continue
         spec = cat["tables"][key] = cat["tables"][key] or {}
         cols = spec["columns"] = spec.get("columns") or {}
@@ -307,10 +338,13 @@ _KIND = re.compile(r"status|state|type|category|channel|region|city|country|segm
 
 def starters(cat: dict) -> list[dict]:
     """Simple first questions, made from the names of the tables and columns alone: no AI, no look at the data."""
-    topics = []
+    topics, bare = [], [k.rpartition(".")[2] for k in cat.get("tables") or {}]
     for key, spec in (cat.get("tables") or {}).items():
         cols = {c: cs or {} for c, cs in ((spec or {}).get("columns") or {}).items() if not level(cs) and not (cs or {}).get("joins")}
-        table, plain = key.rpartition(".")[2].replace("_", " "), {c: c.replace("_", " ") for c in cols}
+        table = key.rpartition(".")[2].replace("_", " ")
+        if bare.count(key.rpartition(".")[2]) > 1:
+            table += f" in {key.partition('.')[0]}"
+        plain = {c: c.replace("_", " ") for c in cols}
         when = next((c for c in cols if _WHEN.search(c)), None)
         # money in full before a discount, a tax or a count of pieces
         amounts = sorted((c for c in cols if c != when and _HOW_MUCH.search(c) and not cols[c].get("values")),
@@ -320,7 +354,7 @@ def starters(cat: dict) -> list[dict]:
         what = f"{'Average' if re.search('price|score', much) else 'Total'} {much}" if much else f"Number of {table}"
         topics.append({"name": table[:1].upper() + table[1:40], "questions": [
             *([f"{what} by month"] if when else []), *([f"{what} by {kind}"] if kind else []),
-            f"How many {table} are there?" if table.endswith("s") else f"How many rows are in {table}?"]})
+            f"How many {table} are there?" if key.endswith("s") else f"How many rows are in {table}?"]})
     return sorted(topics, key=lambda t: -len(t["questions"]))[:4]
 
 

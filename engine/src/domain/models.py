@@ -97,6 +97,7 @@ class Table:
     sizeBytes: int | None = None
     comment: str = ""
     columns: list[Column] = field(default_factory=list)
+    read: bool = True  # False: only the name is known so far, see DatabaseAdapter.read_fields()
 
 
 # Where a person can change data in the SQL Editor.

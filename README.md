@@ -100,7 +100,7 @@ Build on the system you build for: macOS makes a `.dmg` and `.zip`, Windows an `
 - AI can write a wrong query. The app shows the SQL of every answer, so check it before you rely on a number.
 - A table or chart shows at most 5,000 rows, and says so when an answer was cut.
 - A question about several sources works in Quick mode, with two or three sources.
-- MongoDB can be read, not changed, and Investigate does not work with it yet.
+- MongoDB can be read, not changed, and Investigate does not work with it yet. Without a database name, a data source has every database that the user may read, but one query reads collections of one database only.
 
 The [guide](docs/guide.html#limits) has the full list.
 

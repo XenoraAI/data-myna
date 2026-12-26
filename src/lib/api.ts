@@ -61,6 +61,7 @@ export interface FilePreview extends FileItem {
 export interface TableInfo {
   id: string; schema: string; name: string; kind: "table" | "view" | "collection"; rowCount: number | null; comment: string;
   columns: { name: string; nativeType: string; dataType: string; isPrimaryKey: boolean; foreignKey: { table: string; column: string } | null; comment?: string }[];
+  /** false: only its name is known so far. api.fields() reads the rest. */ read?: boolean;
 }
 
 export interface Schema { dialect: "postgres" | "mysql" | "tsql" | "duckdb" | "mongodb"; defaultSchema: string; /** Empty where a database has no schemas inside. */ schemas: { name: string; system: boolean }[]; tables: TableInfo[] }
@@ -225,6 +226,7 @@ export const api = {
 
   databases: (id: string, refresh = false) => call<Database[]>("GET", `${ds(id)}/databases?refresh=${refresh}`),
   schema: (id: string, { refresh = false, database = "", system = "" } = {}) => call<Schema>("GET", `${ds(id)}/schema?${new URLSearchParams({ refresh: String(refresh), database, system })}`),
+  fields: (id: string, table: string, database = "") => call<TableInfo>("GET", `${ds(id)}/fields?${new URLSearchParams({ table, database })}`),
   setReadOnly: (id: string, database: string, on: boolean) => call<DatasourceDetail>("POST", `${ds(id)}/read-only`, { database, on }),
   /** `at`: only the statement at this place in the text. */
   run: (id: string, b: { sql: string; at?: number; runId: string; maxRows: number } & RunsIn & Partial<Agreed>) => call<RunAnswer>("POST", `${ds(id)}/run`, b),

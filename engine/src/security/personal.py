@@ -13,6 +13,7 @@ they are built on (view_marks). The SQL Editor does not come here: a person sees
 A filter can still tell something about a masked value (how many emails start with "a"): that is what filtering means."""
 import json
 import re
+from copy import copy
 from dataclasses import dataclass, field
 
 import sqlglot
@@ -310,7 +311,11 @@ class Personal:
         if not self.active:
             return Checked(query)
         spec = json.loads(query)
-        stages, bad = self._pipeline(spec["collection"], spec.get("pipeline") or [], set())
+        reader = self
+        if spec.get("database"):
+            reader = copy(self)  # this object is shared between questions
+            reader.default = spec["database"]
+        stages, bad = reader._pipeline(spec["collection"], spec.get("pipeline") or [], set())
         if not self.marked:
             return Checked(json.dumps({**spec, "pipeline": stages}))
         names = [(p, MASK) for p in bad]

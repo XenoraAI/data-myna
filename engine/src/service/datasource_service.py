@@ -19,7 +19,7 @@ from semantic import catalog, editing, old_marks
 from semantic.enricher import SemanticEnricher
 from service import schema_cache
 from service.schema_cache import live_schema
-from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, allowed_tables, guarded, verified_of
+from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, allowed_tables, guarded, verified_of, with_fields
 
 logger = get_logger(__name__)
 NAME = re.compile(r"^[^\x00-\x1f]{1,80}$")
@@ -75,6 +75,7 @@ class DatasourceService:
     @staticmethod
     def _draft(adapter: DatabaseAdapter, live: list[Table], tables: list[str], with_: list[str] = ()) -> dict:
         ds = adapter.default_schema()
+        with_fields(adapter, live, tables={*tables, *with_})
 
         def values_for(t: Table, col: str):
             if t.kind == "view" or (t.rowCount or 0) > 5_000_000:
@@ -176,8 +177,7 @@ class DatasourceService:
                 patch["settings"] = {**{k: v for k, v in settings.items() if k not in READ_ONLY_KEYS}, "readOnly": names}
         enrich_error = moved = None
         if adapter:
-            live = live_schema(adapter, f"{tenant_id}:{ds_id}", fresh=connect)
-            text = row["semantic_yaml"]
+            live, text = live_schema(adapter, f"{tenant_id}:{ds_id}", fresh=connect), row["semantic_yaml"]
             if connect and (was := self._place_before(row, adapter)) != adapter.place():
                 more, moved = self._moved(row, adapter, live, was, b.leave)
                 patch.update(more)
@@ -258,6 +258,8 @@ class DatasourceService:
         kept = self._unselected(ds_id, adapter)
         if new := [k for k in cat["tables"] if k not in old["tables"] and k in ids]:
             draft = self._draft(adapter, live, [ids[k] for k in new], [ids[k] for k in cat["tables"] if k in ids])
+            if lost := [k for k in new if k not in draft["tables"]]:  # only its name was known until now
+                raise ConnectorError("NO_FIELDS", f"The fields of {', '.join(lost[:5])} could not be read.", "This login may not read it, or it is gone. Unselect it, or refresh the list.")
             cat = {**draft, **cat, "tables": dict(cat["tables"])}
             for k in new:
                 spec, fresh = editing.adopt(kept.get(k) or {}, cat["tables"][k] or {}), draft["tables"][k]
@@ -289,23 +291,29 @@ class DatasourceService:
         if crypto.is_locked(row["secret"]) and (row["config"] or {}).get("mode") == "uri":  # it is only known how it was shown
             same = row["config"].get("uriDisplay") == self._stored_config(now, []).get("uriDisplay")
             return now.place() if same else f"{row['config'].get('uriDisplay')}"
+        return self._before(row).place()
+
+    def _before(self, row: dict) -> DatabaseAdapter:
+        """As it is saved, also when its password does not open."""
         cfg = ConnectionConfig.model_validate(row["config"])
         if not crypto.is_locked(row["secret"]):
             cfg = cfg.with_secrets(crypto.open_(row["secret"]))
-        return self.queries.get_connection(row["connector"], cfg).place()
+        return self.queries.get_connection(row["connector"], cfg)
 
     def _moved(self, row: dict, adapter: DatabaseAdapter, live: list[Table], was: str, leave: bool) -> tuple[dict, dict]:
         """(patch, what to tell the person) when a source leads to another database now. What was written about tables
         that both have goes on; the rest is kept for the old database and comes back with it. So does here what was
         written for this database before."""
-        ds, name = adapter.default_schema(), adapter.target()[2] if adapter.sqlglot_dialect else adapter.default_schema()
+        ds, name = adapter.default_schema(), adapter.target()[2] if adapter.sqlglot_dialect else adapter.default_schema() or "all databases"
         if not live and not adapter.sqlglot_dialect:  # MongoDB opens any name, also one with a typing error
             raise ConnectorError("DB_NOT_FOUND", f"There is no database {name}, or this login sees no collections in it.", "Check the database name.")
         old, kept = catalog_or_none(row["semantic_yaml"]), catalog_or_none(place_repo.get(row["id"], adapter.place())["semantic_yaml"])
+        if not adapter.sqlglot_dialect and not (crypto.is_locked(row["secret"]) and row["config"].get("mode") == "uri"):
+            old = catalog.rehomed(old, self._before(row).default_schema(), ds)
         cat = self._carried(old, adapter, live)
         left = catalog.left_out(old, cat)
         if left and not leave:
-            raise ConnectorError("LEAVES_TEXT", f"{name} is another database. Not used there: {'; '.join(left)}.",
+            raise ConnectorError("LEAVES_TEXT", f"{name} is another database. Not used there: {'; '.join(left)}." if ds else f"Not used with {name}: {'; '.join(left)}.",
                                  "They are kept and come back when you connect to the old database again.")
         stayed = len(cat["tables"])
         if kept["tables"]:
@@ -313,10 +321,11 @@ class DatasourceService:
         text = catalog.dump(cat) if cat["tables"] else ""
         patch = {"semantic_yaml": text, "tables": [t.id for t in live if catalog.table_key(t, ds) in cat["tables"]], "stats": stats(cat, live, ds),
                  "status": "Connected" if text else "Needs attention",
-                 "status_message": None if text else f"You changed the database to {name}. Select {'tables' if adapter.sqlglot_dialect else 'collections'} to ask questions about"}
+                 "status_message": None if text else f"{f'You changed the database to {name}' if ds else 'This data source uses all databases now'}. Select {'tables' if adapter.sqlglot_dialect else 'collections'} to ask questions about"}
         return patch, {"database": name, "stayed": stayed, "back": len(cat["tables"]) - stayed}
 
     def _carried(self, old: dict, adapter: DatabaseAdapter, live: list[Table]) -> dict:
+        with_fields(adapter, live, old)
         both = catalog.same_tables(old, live, adapter.default_schema(), loose=not adapter.sqlglot_dialect)
         if not both:
             return {"tables": {}}
@@ -444,7 +453,7 @@ class DatasourceService:
             return {**to_api(row, detail=True), "described": [], "complete": not empty}
         model = own_model(row["name"], row["settings"])
         adapter = self.resolve(tenant_id, row["connector"], row["config"], ds_id)
-        live, ds = live_schema(adapter, f"{tenant_id}:{ds_id}"), adapter.default_schema()
+        live, ds = with_fields(adapter, live_schema(adapter, f"{tenant_id}:{ds_id}"), row["semantic_yaml"]), adapter.default_schema()
         written = self.enricher.enrich(tenant_id, {"tables": todo}, live, ds, adapter.dialect_name, model)["tables"]
         for _ in range(5):  # somebody may have edited the text meanwhile: always fill the newest
             cancel.check()
@@ -505,7 +514,7 @@ class DatasourceService:
             return self.update_files(tenant_id, ds_id, items, [], lose=lose)
         adapter = self.queries.get_connection(ds.connector, ds.connection)
         try:
-            live = live_schema(adapter, f"{tenant_id}:{ds_id}", fresh=True)
+            live = with_fields(adapter, live_schema(adapter, f"{tenant_id}:{ds_id}", fresh=True), ds.semantic_yaml)
         except Exception as e:
             msg = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
             return to_api(self.repo.update(tenant_id, ds_id, {"status": "Error", "status_message": msg}), detail=True)
@@ -516,7 +525,7 @@ class DatasourceService:
             patch = {"semantic_yaml": text, **self._state(text, adapter, live)}
         before = now if before is None else before
         changes = {"new": [t for t in now if t not in before], "gone": [t for t in before if t not in now],
-                   "columns": [{"table": t, "new": new, "gone": gone} for t in now if t in before
+                   "columns": [{"table": t, "new": new, "gone": gone} for t in now if now[t] is not None and before.get(t) is not None
                                for new, gone in [([c for c in now[t] if c not in before[t]], [c for c in before[t] if c not in now[t]])] if new or gone]}
         saved = self.repo.update(tenant_id, ds_id, patch, synced=True)
         place_repo.saw(ds_id, adapter.place(), now)
@@ -547,7 +556,7 @@ class DatasourceService:
 
     @staticmethod
     def _checked(text: str, adapter: DatabaseAdapter, live: list[Table]) -> dict:
-        check = catalog.validate(text, live, adapter.default_schema())
+        check = catalog.validate(text, with_fields(adapter, live, text), adapter.default_schema())
         if not check["ok"]:
             raise ConnectorError("SEMANTIC_INVALID", "The business context has errors: " + "; ".join(check["errors"][:5]))
         return {"semantic_yaml": text, "stats": stats(catalog.parse(text), live, adapter.default_schema())}
@@ -555,7 +564,7 @@ class DatasourceService:
     @staticmethod
     def _drift(text: str, adapter: DatabaseAdapter, live: list[Table], what: str) -> dict:
         """The status of a source whose database may no longer have what its business context names."""
-        check = catalog.validate(text, live, adapter.default_schema())
+        check = catalog.validate(text, with_fields(adapter, live, text), adapter.default_schema())
         return {"status": "Connected" if check["ok"] else "Needs attention",
                 "status_message": None if check["ok"] else what + "; ".join(check["errors"][:3]),
                 "stats": stats(catalog.parse(text), live, adapter.default_schema())}
@@ -600,8 +609,8 @@ def catalog_or_none(text: str | None) -> dict:
     return catalog.parse(text) if text else {"tables": {}}
 
 
-def seen(live: list[Table]) -> dict[str, list[str]]:
-    return {t.id: [c.name for c in t.columns] for t in live}
+def seen(live: list[Table]) -> dict[str, list[str] | None]:
+    return {t.id: [c.name for c in t.columns] if t.read else None for t in live}
 
 
 def _needs_name(adapter: DatabaseAdapter) -> None:
@@ -659,6 +668,8 @@ def to_api(row: dict, q7: dict[str, int] | None = None, detail: bool = False) ->
     else:
         port = "" if (row["connector"] == "mongodb" and cfg.get("srv")) else f":{cfg.get('port')}" if cfg.get("port") else ""
         location = f"{cfg.get('host', '')}{port}/{cfg.get('database', '')}"
+    if row["connector"] == "mongodb" and location != "connection string" and not location.partition("/")[2]:
+        location = f"{location.rstrip('/')}, all databases"
     out = {
         "id": row["id"], "name": row["name"], "connector": row["connector"], "status": row["status"],
         "locked": crypto.is_locked(row["secret"]),
