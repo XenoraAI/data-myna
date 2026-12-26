@@ -242,23 +242,27 @@ function Answers({ s, done }: Props) {
   );
 }
 
+/** What opens first: the connection, or what needs a change. */
+const firstTab = (s: DatasourceDetail): Tabs =>
+  s.connector === "files" || !s.tables.length ? "data" : s.status === "Needs attention" && !s.locked ? "context" : "connection";
+
 export function SourceDetail({ id }: { id: string }) {
   const off = !!keys.use()?.problem; // the bar at the top says it then
   const [s, setS] = useState<DatasourceDetail>();
   const [missing, setMissing] = useState<ApiError>();
   const job = jobs.use()[id], describing = job?.state === "running";
-  const [tab, setTab] = useState<Tabs>(job ? "context" : "data"); // back to what is going on, or what came of it
+  const [tab, setTab] = useState<Tabs | undefined>(job && "context"); // back to what is going on, or what came of it
   const [dialog, setDialog] = useState<"rename" | "delete">();
   const [name, setName] = useState("");
   const { busy, run } = useAction();
   const { load, dialog: losing } = useLoading();
-  useEffect(() => { api.source(id).then(setS, (e) => setMissing(toError(e))); }, [id, job?.result]); // again when descriptions were added
+  useEffect(() => { api.source(id).then((now) => { setS(now); setTab((t) => t ?? firstTab(now)); }, (e) => setMissing(toError(e))); }, [id, job?.result]); // again when descriptions were added
   const done: Props["done"] = (next, text) => { setS(next); if (text) toast(text, !!next.enrichError); loadSources().catch(toastError); };
   const back = <button type="button" onClick={() => view.set({ name: "sources" })} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted hover:bg-hover hover:text-ink"><ArrowLeft className="size-4" />Data sources</button>;
   if (!s) return <Page back={back} title="Data source">{missing ? <ErrorNote error={missing} /> : <Spinner label="Opening" />}</Page>;
 
   const files = s.connector === "files";
-  const list: [Tabs, string][] = [["data", files ? "Files" : "Tables"], ["context", "Business context"], ...(files ? [] : [["connection", "Connection"] as [Tabs, string]]), ["answers", "Answers"]];
+  const list: [Tabs, string][] = [...(files ? [] : [["connection", "Connection"] as [Tabs, string]]), ["data", files ? "Files" : "Tables"], ["context", "Business context"], ["answers", "Answers"]];
   const rename = () => { setDialog(undefined); void run(async () => done(await api.updateSource(id, { name }), "Renamed")).then((ok) => { if (!ok) toast("That name is taken or not valid", true); }); };
   const describe = () => { setTab("context"); void startDescribing(id, s.name); };
   const props = { s, done, describe, describing };

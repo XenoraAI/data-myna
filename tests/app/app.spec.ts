@@ -656,10 +656,50 @@ test("hidden fields can be looked at, for every kind of data source", async () =
   await page.route((u) => /\/datasources\/[^/]+$/.test(u.pathname), async (route) => { const r = await route.fetch(), s = await r.json(); await route.fulfill({ response: r, json: { ...s, connector: "mongodb", connection: { mode: "uri", hasPassword: true, uriDisplay: "cluster0.abcde.mongodb.net/shop" } } }); });
   await nav("Data sources");
   await page.getByRole("button", { name: "Settings for Shop Visits" }).click();
-  await page.getByRole("tab", { name: "Connection" }).click();
+  await expect(page.getByRole("tab", { name: "Connection" })).toHaveAttribute("aria-selected", "true");
   await expect(field).toHaveValue("");
   await expect(field).toHaveAttribute("placeholder", "Saved. Paste a new one to replace it.");
   await shot("91-saved-string");
+  await page.unrouteAll();
+  await nav("New question");
+});
+
+test("the settings of a database start with its connection", async () => {
+  const main = page.getByRole("main"), tabs = main.getByRole("tab"), chosen = main.getByRole("tab", { selected: true });
+  let like: object = {};
+  const open = async (change: object) => {
+    like = change;
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Settings for Shop Visits" }).click();
+  };
+  await open({}); // files have no connection
+  await expect(tabs).toHaveText(["Files", "Business context", "Answers"]);
+  await expect(chosen).toHaveText("Files");
+  await page.route((u) => /\/datasources\/[^/]+$/.test(u.pathname), async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: { ...(await r.json()), ...like } }); });
+  const connection = { mode: "fields", host: "db.example.com", port: "5432", database: "shop", username: "ann", defaultSchema: "public", hasPassword: true };
+  const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+  for (const connector of ["postgres", "mysql", "mariadb", "sqlserver", "mongodb"]) {
+    await open({ connector, connection });
+    await expect(tabs).toHaveText(["Connection", "Tables", "Business context", "Answers"]);
+    await expect(chosen).toHaveText("Connection");
+    if (connector === "postgres") await shot("92-connection-first");
+    for (const [w, h] of [[880, 560], size]) {
+      await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, h]);
+      const [button, more] = [await main.getByRole("button", { name: "Choose from the server" }).boundingBox(), await main.getByRole("button", { name: "Security options" }).boundingBox()];
+      expect(more!.y - button!.y - button!.height).toBeGreaterThanOrEqual(12);
+      expect(more!.x).toBe(button!.x);
+    }
+  }
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot("93-dark-connection-first");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  // What needs a change opens at the place for it.
+  await open({ connector: "postgres", connection, tables: [] });
+  await expect(chosen).toHaveText("Tables");
+  await open({ connector: "postgres", connection, status: "Needs attention" });
+  await expect(chosen).toHaveText("Business context");
+  await open({ connector: "postgres", connection, status: "Needs attention", locked: true });
+  await expect(chosen).toHaveText("Connection");
   await page.unrouteAll();
   await nav("New question");
 });
@@ -910,6 +950,7 @@ test("a real PostgreSQL database", async () => {
   // From the Tables tab, with a table choice that is not saved yet: it is saved first.
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*Test database/ }).click();
+  await page.getByRole("tab", { name: "Tables" }).click();
   const [count, first] = [page.getByText(/^\d+ of \d+ chosen$/), page.getByRole("tabpanel").getByRole("checkbox").nth(1)];
   const before = await count.textContent();
   await first.click();

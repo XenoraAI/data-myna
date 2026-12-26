@@ -10,6 +10,7 @@ Versions follow [semver](https://semver.org).
 - You can still keep a column from the AI: write `pii: mask` or `pii: exclude` in the Business context.
 - Old chats keep the `***` they were saved with. Ask again to see the values.
 - A click on a data source no longer leads straight to its settings. You choose: New question, SQL Editor or Settings. The name of the data source above a chat asks the same.
+- In the settings of a database, Connection is the first tab.
 - Passwords, connection strings and API keys have an eye button that shows what you typed.
 - MongoDB: when signing in fails, the app says in plain words what to check: a wrong user or password, special characters in a connection string, the sign-in database, or the IP access list of Atlas.
 - Counts no longer look like money: "Total tenants" is 2, not $2. Only a column that is clearly an amount gets the currency, in figures, tables and charts.

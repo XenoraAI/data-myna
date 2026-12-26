@@ -49,9 +49,9 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
           {(kind === "postgres" || kind === "sqlserver") && (saved || c.database.trim()) && text("Schema", "defaultSchema")}
           {mongo && text("Sign-in database", "authSource")}
         </div>
-        {saved && <ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} />}
+        {saved && <div><ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} /></div>}
       </>}
-      <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="text-accent hover:underline">{more ? "Hide security options" : "Security options"}</button>
+      <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="block text-accent hover:underline">{more ? "Hide security options" : "Security options"}</button>
       {more && (
         <div className="space-y-4 rounded-xl border p-4">
           <Field label="Encrypted connection (TLS)">{(id) => <Select id={id} value={c.sslMode} onChange={(e) => set({ sslMode: e.target.value })}>{SSL.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>}</Field>
