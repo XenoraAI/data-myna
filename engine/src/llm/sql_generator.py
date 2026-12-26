@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 from domain.models import DEFAULT_CURRENCY, SemanticContext
 from llm.client import LlmClient, LLMOutputError
-from llm.prompts import CUT, MONGO_SYSTEM, SEEN, SQL_SYSTEM, SUGGEST, SUMMARY, TOP_N, date_ranges
+from llm.prompts import CUT, MONGO_SYSTEM, SEEN, SQL_SYSTEM, SUGGEST, SUMMARY, TERMS_USED, TOP_N, date_ranges
 from semantic import catalog
 
 SUMMARY_ROWS = 50  # what the AI sees of a result when it writes the answer
@@ -54,7 +54,7 @@ class SqlGenerator:
         messages = [{"role": "system", "content": system.format(
             dialect=dialect, top_n=TOP_N.get(dialect, "LIMIT"), today=datetime.date.today().isoformat(), periods=date_ranges(datetime.date.today()),
             instructions=instructions or "(none)",
-            glossary=ctx.glossary_text, schema=ctx.schema_text)}]
+            glossary=ctx.glossary_text + (TERMS_USED if ctx.catalog.get("metrics") else ""), schema=ctx.schema_text)}]
         for v in catalog.relevant_verified(ctx.catalog, question):
             messages += [{"role": "user", "content": v["question"]},
                          {"role": "assistant", "content": json.dumps({"sql": v["sql"], "explanation": "", "assumptions": []})}]

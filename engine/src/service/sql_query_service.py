@@ -31,7 +31,7 @@ from llm.client import LlmClient, LLMOutputError, llm_config_id, provider_error
 from llm.sql_generator import SqlGenerator
 from repository import datasource_repo
 from security import crypto, personal, sql_guard
-from semantic import catalog
+from semantic import catalog, terms
 from service.schema_cache import live_schema, marked
 from files import store
 
@@ -191,6 +191,12 @@ def schemas_read(adapter: DatabaseAdapter, queries) -> list[str]:
 def used_schemas(ctx: SemanticContext, adapter: DatabaseAdapter, queries) -> dict:
     """For an answer: {"used": [...]}, when the source has several schemas."""
     return {"used": schemas_read(adapter, queries)} if ctx.several else {}
+
+
+def explained(ctx: SemanticContext, adapter: DatabaseAdapter, question: str, sql: str, named=None) -> dict:
+    """For an answer: which terms of the business context it uses, and what it calculated, for a person who defines it otherwise."""
+    return {"terms": terms.used(ctx.catalog, named, sql),
+            "calculation": terms.calculation(sql, question, ctx.catalog, ctx.default_schema, adapter.sqlglot_dialect)}
 
 
 class SqlQueryService:
@@ -403,7 +409,7 @@ class SqlQueryService:
                 if execute:
                     result.update(query.cover(run_capped(adapter, query.run, max_rows, timeout_ms)))
                     result["assumptions"] = [*(result["assumptions"] or []), *query.said(result)]
-                    result.update(used_schemas(ctx, adapter, [safe]))
+                    result.update(used_schemas(ctx, adapter, [safe]), **explained(ctx, adapter, question, safe, out.get("terms")))
                     result["status"] = "ok"
                 else:
                     adapter.explain(query.run)

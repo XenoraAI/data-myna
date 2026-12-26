@@ -17,7 +17,12 @@ Versions follow [semver](https://semver.org).
 - Nothing is sent to the AI while you add a data source, unless you press "Describe with AI". Before, that was switched on.
 - Changing a data source to another database no longer leaves the old one behind. The tables are read again at once, and the app asks you to select some. Descriptions stay for tables that both databases have with the same columns. The rest is no longer used or sent to the AI, comes back when you change back, and the app asks first. Until tables are selected, questions are paused.
 - Tables and context, one place for what used to be two tabs: select a table, and say right there what it holds and what its columns mean. A box at the top always says what to do next. The text (YAML) is still there, under "Edit as text".
-- Measures, rules and other names for values have a form too. Comments that you wrote in the text stay when you use the form; if one cannot stay, the app asks first.
+- Business terms, a form for what used to be only text: what your words mean, rules for every question, and other names for values. The tab shows how many there are. A term needs only plain words, such as "Active employee: has no leaving date". A calculation is optional. The AI gets the terms in Quick, Investigate, predictions, Ask AI and questions about several sources.
+- When your tables are described, the box at the top leads to the terms, with an example. Skip it, and it goes on to your first question.
+- "Suggest with AI" proposes up to 8 terms with 1 AI request. It says before what it sends, and sends no rows. The app checks each calculation on your database first and leaves out what does not work. Nothing is used before you accept it and save.
+- Under an answer that calculates something: "Not how you calculate it? Set the term", and then "Ask again with this term". An answer that used a term names it.
+- If you go back to 1.2.0: a term without a calculation stays, and questions work. But that version asks for a calculation before it saves the Business context of that data source.
+- Comments that you wrote in the text stay when you use the form; if one cannot stay, the app asks first.
 - One "Save changes" for tables and descriptions. The app asks before you leave with something unsaved, and does not overwrite what was changed somewhere else meanwhile.
 - "Describe with AI" also works for one table, says before how many AI requests it takes, and does all selected tables in one go, 40 with each request.
 - What you wrote about a table is kept when you unselect it, and comes back when you select it again. The AI does not get it in between.

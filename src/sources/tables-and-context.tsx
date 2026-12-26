@@ -3,15 +3,17 @@ import { ChevronRight, RefreshCw, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { YamlEditor } from "@/editor/code";
 import { api, ApiError, toError, type Changes, type DatasourceDetail, type Moved, type Schema, type TableInfo } from "@/lib/api";
+import { several } from "@/ask/scope";
 import { ai, currentSource, leaveNow, leaving, setUnsaved, view as screen } from "@/lib/state";
 import { Button, Checkbox, cx, Confirm, ErrorNote, IconButton, Input, Segmented, Spinner } from "@/ui/primitives";
-import { inOrder, keyOf, likelyLinks, problems as findProblems, progress, same, startBranches, toContext, toDraft, withoutGone, type Branches, type Context, type Draft, type Loaded, type TableText } from "./context";
+import { inOrder, keyOf, exampleTerm, likelyLinks, problems as findProblems, progress, same, startBranches, termCount, toContext, toDraft, withoutGone, type Branches, type Context, type Draft, type Loaded, type TableText } from "./context";
 import { AT_ONCE, describe as startDescribing, forgetJob, jobs, stopDescribing } from "./describing";
-import { MeasuresAndRules } from "./measures";
+import { suggest, suggestions, termsSeen } from "./suggesting";
 import { MANY, MOST, nounOf } from "./table-picker";
 import { TableRow, type Target } from "./table-row";
+import { BusinessTerms, withNewTerm } from "./terms";
 
-export type Part = "tables" | "measures" | "text";
+export type Part = "tables" | "terms" | "text";
 /** What a saved connection or a refresh changed. It stays until the page is left or something is saved. */
 export interface News { moved?: Moved | null; changes?: Changes }
 
@@ -52,6 +54,7 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
   const [losing, setLosing] = useState<{ why: string; go: () => Promise<void> }>();
   const [busy, setBusy] = useState(false);
   const job = jobs.use()[s.id], describing = job?.state === "running", locked = busy || describing;
+  const [guide, setGuide] = useState(() => !termsSeen.get()[s.id]), [picking, setPicking] = useState(false);
 
   const start = (l: Loaded) => { setSaved(l); setDraft(toDraft(l)); setText(l.text); setError(undefined); };
   const dirty = useMemo(() => !!saved && !!draft && (part === "text" ? text !== saved.text : draft.from !== saved.text || !same(toContext(draft), saved.context)), [saved, draft, text, part]);
@@ -122,6 +125,14 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
     if (context) void startDescribing(s.id, s.name, only ? [only] : undescribed(context));
   };
 
+  const suggestTerms = async (schemas: string[]) => { if (!dirty || (await save())) void suggest(s.id, schemas); };
+  const terms: Guide = {
+    open: guide && !draft.metrics.length, example: () => exampleTerm(schema, draft.context),
+    add: () => { change(withNewTerm); go("terms"); }, look: () => go("terms"),
+    suggest: () => { go("terms"); if (several(s)) setPicking(true); else if (suggestions.get()[s.id]?.state !== "running") void suggestTerms([]); },
+    skip: () => { termsSeen.set((all) => ({ ...all, [s.id]: true })); setGuide(false); },
+  };
+
   const selected = Object.keys(draft.context.tables).length;
   const blocked = part !== "text" && (wrong[0]?.text ?? (selected > MOST ? `Select at most ${MOST} ${noun}s.` : !selected ? `Questions need at least one ${noun}.` : undefined));
   if (saver) saver.current.data = async () => {
@@ -131,15 +142,15 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-3">
-        <Segmented label="Part" value={part} onChange={go} options={[{ value: "tables", label: noun === "table" ? "Tables" : "Collections" }, { value: "measures", label: "Measures and rules" }, { value: "text", label: "Edit as text" }]} />
+        <Segmented label="Part" value={part} onChange={go} options={[{ value: "tables", label: noun === "table" ? "Tables" : "Collections" }, { value: "terms", label: `Business terms (${termCount(draft)})` }, { value: "text", label: "Edit as text" }]} />
         {!files && part === "tables" && <div className="ml-auto flex items-center gap-2.5">
           {s.lastSyncedAt && <span className="truncate text-xs text-muted">Last read {new Date(s.lastSyncedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span>}
           <Button small icon={RefreshCw} busy={refreshing} disabled={locked} title={`Read the list of ${noun}s from the database again`} onClick={refresh}>Refresh</Button>
         </div>}
       </div>
-      {part === "tables" && <TablesPart {...{ s, schema, saved, draft, change, branches, setBranches, locked, dirty, noun, hasAi, wrong, news, onNews, describe, files, keep: saver && (() => saver.current.data!()) }} onRead={(t) => setSchema((x) => x && { ...x, tables: x.tables.map((o) => (o.id === t.id ? t : o)) })} />}
+      {part === "tables" && <TablesPart {...{ s, schema, saved, draft, change, branches, setBranches, locked, dirty, noun, hasAi, wrong, news, onNews, describe, files, terms, keep: saver && (() => saver.current.data!()) }} onRead={(t) => setSchema((x) => x && { ...x, tables: x.tables.map((o) => (o.id === t.id ? t : o)) })} />}
       {part !== "tables" && describing && <Spinner label={`AI is describing your ${noun}s. You can change this afterwards.`} />}
-      {part === "measures" && <MeasuresAndRules id={s.id} d={draft} busy={locked} problems={wrong} onChange={change} />}
+      {part === "terms" && <BusinessTerms s={s} d={draft} busy={locked} problems={wrong} suggesting={{ picking, setPicking, start: suggestTerms, dirty }} onChange={change} />}
       {part === "text" && !describing && <>
         <p className="text-muted">Everything about this data source as one text (YAML), to copy or to change many things at once. A column that is not listed is kept from the AI.</p>
         <YamlEditor key={saved.text} value={text} onChange={(t) => { setError(undefined); setText(t); }} />
@@ -163,9 +174,12 @@ export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, f
 /** As the engine counts it, in a saved context. */
 const undescribed = (c: Context) => Object.entries(c.tables).filter(([, t]) => [t, ...Object.values(t?.columns ?? {}).filter((x) => !x?.pii || x.pii === "none" || x.pii === "mask")].some((x) => !String(x?.description ?? "").trim())).map(([k]) => k);
 
+/** The way from the tables to the business terms. open: there are none yet, and the person did not skip it. */
+interface Guide { open: boolean; example: () => string; add: () => void; look: () => void; suggest: () => void; skip: () => void }
+
 interface PartProps {
   s: DatasourceDetail; schema: Schema; branches: Branches; setBranches: (b: Branches) => void; saved: Loaded; draft: Draft; change: (f: (d: Draft) => Draft) => void; locked: boolean; dirty: boolean; noun: string; hasAi: boolean;
-  wrong: ReturnType<typeof findProblems>; news?: News; onNews: (n?: News) => void; /** A collection got its fields. */ onRead: (t: TableInfo) => void; describe: (only?: string) => void; files?: ReactNode; /** While the source is being added: saves this step. */ keep?: () => Promise<void>;
+  wrong: ReturnType<typeof findProblems>; news?: News; onNews: (n?: News) => void; /** A collection got its fields. */ onRead: (t: TableInfo) => void; describe: (only?: string) => void; files?: ReactNode; terms: Guide; /** While the source is being added: saves this step. */ keep?: () => Promise<void>;
 }
 
 function TablesPart(p: PartProps) {
@@ -361,9 +375,11 @@ const LINKS = 6; // suggested ones shown at a time
 const AT_FIRST = 300;
 
 /** One box that always says what to do next. What just happened is said here too. */
-function NextStep({ s, noun, selected, needing, dirty, locked, hasAi, wrong, news, onNews, onDescribe, onRemoveGone, keep }: PartProps & { selected: number; needing: number; onDescribe: () => void; onRemoveGone: () => void }) {
+function NextStep({ s, noun, selected, needing, dirty, locked, hasAi, wrong, news, onNews, onDescribe, onRemoveGone, terms, keep }: PartProps & { selected: number; needing: number; onDescribe: () => void; onRemoveGone: () => void }) {
   const aiSettings = async () => { await keep?.().catch(() => {}); screen.set({ name: "settings", tab: "ai" }); }; // what could not be saved is asked about
   const job = jobs.use()[s.id], requests = Math.ceil(needing / AT_ONCE);
+  const guiding = terms.open && !!selected && !needing && !wrong.some((w) => w.table) && job?.state !== "running" && job?.state !== "failed";
+  useEffect(() => { if (guiding && !keep) termsSeen.set((all) => ({ ...all, [s.id]: true })); }, [guiding, !keep, s.id]); // in the settings: once
   const box = (lines: ReactNode, button?: ReactNode, close?: () => void) => (
     <div role="status" aria-label="Next step" className="flex items-center gap-4 rounded-xl bg-accent-soft px-4 py-3">
       <div className="selectable max-h-48 min-w-0 flex-1 space-y-1 overflow-y-auto wrap-anywhere">{lines}</div>
@@ -396,7 +412,13 @@ function NextStep({ s, noun, selected, needing, dirty, locked, hasAi, wrong, new
   if (!selected) return step(`Select the ${noun}s you want to ask about. Questions need at least one ${noun}.`);
   if (needing) {
     return step(`${selected === 1 ? `The selected ${noun} needs` : `${needing} of ${selected} selected ${noun}s ${needing === 1 ? "needs" : "need"}`} a description. Answers are better when the AI knows what your data means. ${hasAi ? `This uses ${plural(requests, "AI request")}.` : `Click a ${noun} to write it, or set up an AI model that does.${keep ? ` You can also go on without it, and do this later in the settings of ${s.name}.` : ""}`}`,
-      hasAi ? describe(dirty ? "Save and describe with AI" : "Describe with AI") : <Button onClick={aiSettings}>AI settings</Button>);
+      <>{terms.open && <Button onClick={terms.look}>Business terms</Button>}{hasAi ? describe(dirty ? "Save and describe with AI" : "Describe with AI") : <Button onClick={aiSettings}>AI settings</Button>}</>);
+  }
+  if (guiding) {
+    return step(`Tell the AI what your terms mean, for example: ${terms.example()}.${hasAi ? " A suggestion uses 1 AI request." : ""}`, <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+      <Button variant="primary" disabled={locked} onClick={terms.add}>Add a term</Button>
+      {hasAi && <Button icon={Sparkles} disabled={locked} onClick={terms.suggest}>{dirty ? "Save and suggest with AI" : "Suggest with AI"}</Button>}
+      <Button variant="ghost" onClick={terms.skip}>Skip</Button></div>);
   }
   if (keep) return step(`All selected ${noun}s are described.`);
   return step(`All selected ${noun}s are described. You can ask your ${s.queries7d ? "next" : "first"} question now.`, <Button variant="primary" onClick={() => { currentSource.set(s.id); screen.set({ name: "ask", chat: null }); }}>New question</Button>);

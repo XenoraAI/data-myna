@@ -174,6 +174,30 @@ async def describe_source(ds_id: str, b: DescribeBody):
     return await run(sources.describe, TENANT, ds_id, b.tables, run_id=b.runId)
 
 
+class SuggestTermsBody(BaseModel):
+    runId: str
+    schemas: list[str] = Field(default=[], max_length=500)
+
+
+class TermBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    description: str = Field(default="", max_length=1000)
+    sql: str = Field(default="", max_length=20_000)
+    tables: list[str] = Field(default=[], max_length=500)
+    replaces: str = Field(default="", max_length=200)
+
+
+@router.post("/datasources/{ds_id}/terms/suggest")
+async def suggest_terms(ds_id: str, b: SuggestTermsBody):
+    """Asks the AI. Saves nothing."""
+    return await run(sources.suggest_terms, TENANT, ds_id, b.schemas, run_id=b.runId)
+
+
+@router.put("/datasources/{ds_id}/terms", status_code=204)
+async def set_term(ds_id: str, b: TermBody):
+    await run(sources.set_term, TENANT, ds_id, b.name, b.description, b.sql, b.tables, b.replaces)
+
+
 @router.post("/datasources/{ds_id}/files")
 async def update_files(ds_id: str, b: FilesPatch):
     return await run(sources.update_files, TENANT, ds_id, [i.model_dump() for i in b.items], b.remove, b.enrich, b.lose)

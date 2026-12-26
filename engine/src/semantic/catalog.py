@@ -7,7 +7,7 @@
       synonyms: [...]
       columns:
         <column>: {description: ..., values: {code: meaning}, joins: other_table.column, pii: mask|exclude|none}
-  metrics:   {<name>: {description, sql, tables: [...]}}
+  metrics:   {<name>: {description, sql, tables: [...]}}   # "terms" in the app. A description or sql, or both
   rules:     [...]
   aliases:   {typed: stored}
   verified_queries: [{question, sql}]
@@ -166,7 +166,7 @@ def carry(old: dict, fresh: dict) -> dict:
 
     def holds(m) -> bool:
         m = m if isinstance(m, dict) else {}
-        return set(m.get("tables") or []) <= set(tables) and not _names(m.get("sql"), [*named, *lost])
+        return set(m.get("tables") or []) <= set(tables) and not (_names(m["sql"], [*named, *lost]) if m.get("sql") else _names(m.get("description"), named))
 
     kept = {k: v for k, v in old.items() if k not in ("tables", "database")}
     bare = {k.rpartition(".")[2] for k in tables}
@@ -177,13 +177,16 @@ def carry(old: dict, fresh: dict) -> dict:
 
 
 def within(cat: dict, keys: set[str]) -> dict:
-    """The catalog with only these tables, and with the joins, measures and rules that do without the others. A rule goes
-    only when it names a left-out table and nothing that stays."""
+    """The catalog with only these tables, and with the joins, terms and rules that do without the others. A rule, or a term
+    in plain words, goes only when it names a left-out table and nothing that stays."""
     tables = {k: {**(s or {}), "columns": {c: cs or {} for c, cs in ((s or {}).get("columns") or {}).items()}} for k, s in cat["tables"].items() if k in keys}
     out = carry(cat, {**({"database": cat["database"]} if "database" in cat else {}), "tables": tables})
     stays = {*tables, *(c for s in tables.values() for c in s["columns"])}
     rules = [r for r in cat.get("rules") or [] if r in (out.get("rules") or []) or _names(r, stays)]
-    return {**{k: v for k, v in out.items() if k != "rules"}, **({"rules": rules} if rules else {})}
+    kept = out.get("metrics") or {}
+    terms = {k: m for k, m in (cat.get("metrics") or {}).items() if k in kept or (
+        isinstance(m, dict) and not m.get("sql") and set(m.get("tables") or []) <= set(tables) and _names(m.get("description"), stays))}
+    return {**{k: v for k, v in out.items() if k not in ("rules", "metrics")}, **({"metrics": terms} if terms else {}), **({"rules": rules} if rules else {})}
 
 
 def facts(cat: dict, default_schema: str) -> dict:
@@ -244,7 +247,7 @@ def left_out(old: dict, new: dict) -> list[str]:
 
     tables = [k for k, s in old["tables"].items() if k not in new["tables"] and written(s)]
     out = [f"the descriptions of {', '.join(tables[:5])}{f' and {len(tables) - 5} more tables' if len(tables) > 5 else ''}"] if tables else []
-    for key, one, many in (("verified_queries", "verified question", "verified questions"), ("metrics", "metric", "metrics"), ("rules", "rule", "rules")):
+    for key, one, many in (("verified_queries", "verified question", "verified questions"), ("metrics", "term", "terms"), ("rules", "rule", "rules")):
         if n := len(old.get(key) or []) - len(new.get(key) or []):
             out.append(f"{n} {one if n == 1 else many}")
     return out
@@ -435,6 +438,18 @@ def add_rule(text: str, rule: str) -> str:
     return _changed(text, "rules", lambda v: v == rule, [rule])
 
 
+def with_term(cat: dict, name: str, term: dict, replaces: str = "") -> dict:
+    """The catalog with this term, in the place of the one with the same name or of `replaces`. What else was written there stays."""
+    name, old = " ".join(name.split()), cat.get("metrics") or {}
+    out, put = {}, False
+    for k, m in old.items():
+        if same(k) not in (same(name), same(replaces or name)):
+            out[k] = m
+        elif not put:
+            out[name], put = {**{a: b for a, b in (m or {}).items() if a not in ("description", "sql", "tables")}, **term}, True
+    return {**cat, "metrics": out if put else {**out, name: term}}
+
+
 def _changed(text: str, key: str, drop, new: list) -> str:
     """The same YAML text with the list under `key` changed: without the items that `drop` names, and with the new ones."""
     old = parse(text)
@@ -527,17 +542,17 @@ def validate(text: str, live: list[Table], default_schema: str) -> dict:
     for m, spec in metrics.items():
         spec = spec or {}
         if not isinstance(spec, dict):
-            errors.append(f"metric {m}: must be a map (description, sql, tables)")
+            errors.append(f"term {m}: must be a map (description, sql, tables)")
             continue
-        if not spec.get("sql"):
-            errors.append(f"metric {m} has no sql")
+        if not str(spec.get("sql") or "").strip() and not str(spec.get("description") or "").strip():
+            errors.append(f"term {m} needs a description or sql")
         used = spec.get("tables") or []
         if not isinstance(used, list):
-            errors.append(f"metric {m}: tables must be a list")
+            errors.append(f"term {m}: tables must be a list")
             used = []
         for t in used:
             if t not in cat["tables"]:
-                errors.append(f"metric {m} uses unknown table {t}")
+                errors.append(f"term {m} uses unknown table {t}")
     if cat.get("rules") is not None and not isinstance(cat.get("rules"), list):
         errors.append("rules must be a list")
     if not isinstance(cat.get("aliases") or {}, dict):
@@ -643,7 +658,7 @@ def glossary(cat: dict) -> str:
     lines = [f"- {r}" for r in cat.get("rules") or []]
     for name, m in (cat.get("metrics") or {}).items():
         m = m or {}
-        lines.append(f"- metric {name}: {m.get('description', '')} = {m.get('sql', '')}")
+        lines.append(f"- metric {name}: {m.get('description', '')} = {m['sql']}" if m.get("sql") else f"- \"{name}\" means: {m.get('description', '')}")
     if cat.get("aliases"):
         lines.append("- Other names for stored values (typed -> stored): " +
                      "; ".join(f"{k} -> {v}" for k, v in cat["aliases"].items()))

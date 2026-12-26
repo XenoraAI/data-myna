@@ -25,7 +25,7 @@ from llm.prompts import AGENT_MONGO, AGENT_SQL, AGENT_SYSTEM, CUT, PERIOD_HINT, 
 from llm.sql_generator import split_follow_ups
 from security.personal import level
 from semantic import catalog
-from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, checked, choose_model, guarded, run_capped, told, usable, used_schemas
+from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, checked, choose_model, explained, guarded, run_capped, told, usable, used_schemas
 
 logger = get_logger(__name__)
 
@@ -61,6 +61,7 @@ TOOLS = [
         "best support the answer (it is shown to the user as a table/chart).",
         {"answer": {**_S, "description": "Headline, 2-4 '- ' lines, optional 'Note: ', last line 'Next: a | b'"},
          "sql": _S, "assumptions": {"type": "array", "items": _S},
+         "terms": {"type": "array", "items": _S, "description": "Names of the business glossary's metrics and words that your queries used"},
          "chart": {**_S, "description": "Optional: line, area, bar, stacked, grouped, donut, heatmap, scatter, pareto"}},
         ["answer", "sql", "assumptions"]),
     _fn("ask_user", "Stop and ask the user a clarifying question, only when the data cannot settle the ambiguity.",
@@ -341,7 +342,8 @@ class AgentService:
                                 raise ValueError(f"These figures are in no result: {', '.join(odd)}. Correct them or leave them out, then call final_answer again.")
                             result["warnings"] = [f"The text names figures that were not calculated: {', '.join(odd)}. Go by the forecast below."]
                         final = {"status": "ok", "answer": answer, "followUps": ups,
-                                 "assumptions": [*assumed, *notes[hit["sql"]]], "chart": args.get("chart"), **hit}
+                                 "assumptions": [*assumed, *notes[hit["sql"]]], "chart": args.get("chart"), **hit,
+                                 **explained(ctx, adapter, question, hit["sql"], args.get("terms"))}
                         out = "ok"
                     else:
                         raise ValueError(f"Unknown tool {name}")

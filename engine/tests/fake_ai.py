@@ -23,6 +23,13 @@ def reply(prompt: str, question: str) -> str:
             {"name": "Sales", "questions": ["Revenue by month", "Top 10 customers by revenue"]},
             {"name": "Products", "questions": ["Which categories sell best?", "Average discount by category"]},
             {"name": "Orders", "questions": ["Orders by status this month", "Share of orders from the app"]}]})
+    if "You help a company write down" in prompt:  # terms, for the sample shop or for the schemas of "Company"
+        time.sleep(1)
+        term = lambda name, meaning, calculation, table, unsure="": {"name": name, "meaning": meaning, "calculation": calculation, "tables": [table], "unsure": unsure}  # noqa: E731
+        shop = [term("Net revenue", "What customers paid, after discounts and without cancelled orders", "sum(orders.order_amount - orders.discount_amount) WHERE orders.status <> 'cancelled'", "orders"),
+                term("Big order", "An order of more than 5,000", "orders.order_amount > 5000", "orders", "Where a big order starts."),
+                term("Loyal customer", "Ordered before", "customers.loyal", "customers")]
+        return json.dumps({"terms": [term("Amount sold", "All orders together", "sum(orders.amount)", "sales.orders")] if "sales.orders" in prompt else shop})
     if "You document a database" in prompt:
         if "slow_moves" in prompt:
             time.sleep(3)
@@ -61,7 +68,7 @@ def reply(prompt: str, question: str) -> str:
         return json.dumps({"sql": sql, "explanation": "Adds up what was sold.", "assumptions": []})
     sql = "select order_amount, discount_amount from orders" if "every order" in q else TOP_CUSTOMERS if "customer" in q else BY_CATEGORY if "categor" in q else BY_MONTH
     return json.dumps({"sql": sql, "explanation": "Adds up order value, without cancelled orders.",
-                       "assumptions": ["Cancelled orders are left out"], "chart": None})
+                       "assumptions": ["Cancelled orders are left out"], "chart": None, "terms": ["Revenue"] if '"Revenue" means' in prompt else []})
 
 
 REVIEWS = {"collection": "reviews", "pipeline": [{"$group": {"_id": "@month", "reviews": {"$sum": 1}}}]}

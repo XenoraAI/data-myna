@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CornerDownRight, FileCode2, RotateCcw, TriangleAlert } from "lucide-react";
 import type { Datasource } from "@/lib/api";
 import { compact } from "@/lib/nlsql/chart";
@@ -12,6 +13,7 @@ import { ChartView, title } from "./chart-view";
 import { ForecastBox } from "./forecast-box";
 import { breakSql, CopyButton, SqlDetails } from "./sql";
 import { Steps } from "./steps";
+import { TermDialog } from "./term-dialog";
 import { AfterVote, Thumbs } from "./vote";
 
 /** **bold** only: that is all the answers use. */
@@ -59,10 +61,11 @@ function Figures({ columns, row, currency }: { columns: string[]; row: Cell[]; c
 export function ResultCard({ r, question, source, several, limited, onAll, chat, id, vote, onVote, busy, onAsk, onRetry }: {
   r: Result; question: string; source?: Datasource; /** The question is about more than one. */ several?: boolean; /** In words, when not every schema was chosen. */ limited?: { said: string; all: string }; onAll: () => void; chat: string; id: string; vote?: Vote; onVote: (v?: Vote) => void; busy: boolean; onAsk: (q: string) => void; onRetry: (sendTo?: SendTo) => void;
 }) {
+  const [term, setTerm] = useState<{ change?: string }>();
   const columns = r.columns ?? [], rows = r.rows ?? [];
   const steps = !!r.steps?.length && <Steps steps={r.steps} answerSql={r.sql} />;
   const currency = r.sources ? r.currency ?? "" : source?.currency;
-  const can = source && !busy;
+  const can = source && !busy, own = can && !r.sources;
   const tools = r.sql && source && !r.sources && (
     <>
       <Button variant="ghost" small icon={FileCode2} onClick={() => openInEditor(source.id, breakSql(r.sql!), chat)}>Open in SQL Editor</Button>
@@ -129,7 +132,14 @@ export function ResultCard({ r, question, source, several, limited, onAll, chat,
           <Thumbs vote={vote} onVote={onVote} />
         </div>
         {!!read && <p className="selectable text-xs text-muted">Used: {read}</p>}
-        {vote && <AfterVote key={vote.value} vote={vote} onVote={onVote} question={question} sql={r.sql} source={can && r.sql && !r.sources ? source.id : undefined} chat={chat} id={id} />}
+        {/* One way to put it right at a time: after a vote, the box below has it. */}
+        {r.terms?.length ? (
+          <p className="text-xs text-muted">Uses your {r.terms.length === 1 ? "term" : "terms"}: {r.terms.map((t, i) => <span key={t}>{i > 0 && ", "}{own ? <button type="button" title="Look at it, or change it" onClick={() => setTerm({ change: t })} className="font-medium text-accent hover:underline">{t}</button> : t}</span>)}</p>
+        ) : own && r.calculation && !vote && (
+          <p className="text-xs text-muted">Not how you calculate it? <button type="button" onClick={() => setTerm({})} className="font-medium text-accent hover:underline">Set the term</button></p>
+        )}
+        {term && source && <TermDialog source={source} calculation={r.calculation} term={term.change} onAgain={can ? () => onRetry() : undefined} onClose={() => setTerm(undefined)} />}
+        {vote && <AfterVote key={vote.value} vote={vote} onVote={onVote} question={question} sql={r.sql} source={can && r.sql && !r.sources ? source.id : undefined} onTerm={own && r.calculation ? () => setTerm({}) : undefined} chat={chat} id={id} />}
       </div>
       {can && !!r.followUps?.length && (
         <ul aria-label="Follow-up questions" className="border-t pt-3">

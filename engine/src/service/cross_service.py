@@ -25,11 +25,11 @@ from domain.models import DataSource, SemanticContext
 from domain.ports import DatabaseAdapter
 from llm import consent
 from llm.client import LLMOutputError, provider_error
-from llm.prompts import CROSS_SOURCE, CROSS_SYSTEM, MONGO_RULES, TOP_N, date_ranges
+from llm.prompts import CROSS_SOURCE, CROSS_SYSTEM, MONGO_RULES, TERMS_USED, TOP_N, date_ranges
 from repository import db, match_repo
 from security import sql_guard
 from security.personal import CLEAN, MASK, Checked, Personal, level
-from semantic import catalog
+from semantic import catalog, terms
 from service.sql_query_service import EVERY, SqlQueryService, checked, fits, limits, may_send, run_capped, told, used_schemas
 
 logger = get_logger(__name__)
@@ -169,6 +169,7 @@ class CrossService:
                     raise ConnectorError("ADVICE", " ".join(a for a, _ in advice if a))
                 result.update(status="ok", explanation=out.get("explanation", ""), assumptions=[*(out.get("assumptions") or []), *done.pop("said")], chart=out.get("chart"),
                               plan=json.dumps({k: out.get(k) for k in ("queries", "matches", "sql")}), warnings=[w for _, w in advice], **done)
+                result["terms"] = [t for s in sources if s.table in queries for t in terms.used(s.ctx.catalog, out.get("terms"), str(queries[s.table]))]
                 break
             except ConnectionFailed:
                 raise  # no other query can help
@@ -195,7 +196,7 @@ class CrossService:
             sources="\n\n".join(CROSS_SOURCE.format(
                 name=s.table, title=s.ds.name, dialect=s.adapter.dialect_name, currency=s.ds.currency,
                 rules=f"Limit rows with {TOP_N.get(s.adapter.dialect_name, 'LIMIT')}." if s.adapter.sqlglot_dialect else MONGO_RULES,
-                instructions=s.ds.instructions or "(none)", glossary=s.ctx.glossary_text or "(none)", schema=s.ctx.schema_text) for s in sources))}]
+                instructions=s.ds.instructions or "(none)", glossary=(s.ctx.glossary_text or "(none)") + (TERMS_USED if s.ctx.catalog.get("metrics") else ""), schema=s.ctx.schema_text) for s in sources))}]
         for t in history[-6:]:
             messages += [{"role": "user", "content": t.get("question", "")},
                          {"role": "assistant", "content": t.get("sql") or t.get("clarification") or "n/a"}]

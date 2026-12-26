@@ -144,8 +144,8 @@ def test_mongo_uri_fields_cannot_add_options(monkeypatch):
     ("tables:\n  t:\n    columns: {c: text}\n", "column t.c: must be a map"),
     ("tables:\n  t:\n    columns:\n      c: {values: [a, b]}\n", "values must be a map"),
     ("tables:\n  t: {}\nmetrics: [a]\n", "metrics must be a map"),
-    ("tables:\n  t: {}\nmetrics: {m: 1 + 1}\n", "metric m: must be a map"),
-    ("tables:\n  t: {}\nmetrics: {m: {sql: x, tables: 5}}\n", "metric m: tables must be a list"),
+    ("tables:\n  t: {}\nmetrics: {m: 1 + 1}\n", "term m: must be a map"),
+    ("tables:\n  t: {}\nmetrics: {m: {sql: x, tables: 5}}\n", "term m: tables must be a list"),
     ("tables:\n  t: {}\naliases: [a]\n", "aliases must be a map"),
     ("tables:\n  t: {}\nverified_queries: 5\n", "verified_queries must be a list"),
 ])

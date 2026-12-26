@@ -1,6 +1,7 @@
 """DatasourceService: connecting databases and files, and the life cycle of saved data sources.
 
 Engine work goes through adapters, semantic work through semantic/, persistence through the repository."""
+import json
 import re
 from collections import Counter
 from dataclasses import asdict
@@ -9,25 +10,32 @@ from types import SimpleNamespace
 
 from common import cancel
 from common.logger import get_logger
-from domain.errors import ConnectorError, NotFound, WouldLose
+from domain.errors import ConnectionFailed, ConnectorError, NotFound, WouldLose
 from domain.models import WRITABLE, ConnectionConfig, Table, currency_of, read_only
 from domain.ports import DatabaseAdapter
 from files import store
-from llm.client import LlmClient
+from llm.client import LlmClient, LLMOutputError
 from llm.consent import own_model
 from repository import datasource_repo, place_repo, quality_repo
 from security import crypto, statements
-from semantic import catalog, editing, old_marks
+from security.personal import level
+from semantic import catalog, editing, old_marks, terms
 from semantic.enricher import SemanticEnricher
 from service import schema_cache
 from service.schema_cache import live_schema
-from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, allowed_tables, guarded, verified_of, with_fields
+from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, allowed_tables, checked, guarded, verified_of, with_fields
 
+MOST_TERMS = 8  # suggested at a time
 logger = get_logger(__name__)
 NAME = re.compile(r"^[^\x00-\x1f]{1,80}$")
 # What a loaded table remembers about its file, so "Refresh" can read it again.
 READ_ONLY_KEYS = ("readOnly", "allowChanges")  # the second: an earlier version (domain/models.py, read_only)
 FILE_KEYS = ("path", "file", "sheet", "delimiter", "encoding", "table")
+
+
+def _text(v) -> str:
+    """What the AI wrote for one field, on one line. JSON for MongoDB may come as JSON instead of as text."""
+    return " ".join((v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) if v else "").split())[:2000]
 
 
 class DatasourceService:
@@ -488,6 +496,53 @@ class DatasourceService:
             if not added or self.repo.replace_yaml(tenant_id, ds_id, row["semantic_yaml"], editing.edited(row["semantic_yaml"], cat), stats(cat, live, ds)):
                 return {**to_api(self._row(tenant_id, ds_id), detail=True), "described": added, "complete": not catalog.undescribed(cat)}
         raise ConnectorError("CONFLICT", "The business context keeps changing. Try again.")
+
+    def suggest_terms(self, tenant_id: str, ds_id: str, schemas: list[str] | None = None) -> dict:
+        """The AI proposes business terms, in one request. {terms: [{name, description, sql, tables, check}], dropped}. Nothing is
+        saved. A calculation that does not work is not shown. check: what the person should look at, or ""."""
+        ds = self.queries.get_database(tenant_id, ds_id)
+        model = own_model(ds.name, ds.settings)
+        adapter = self.queries.get_connection(ds.connector, ds.connection)
+        with self.queries.watch(ds):
+            ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}", schemas)
+        try:
+            found = self.enricher.suggest_terms(tenant_id, ctx, adapter.dialect_name, MOST_TERMS, model)
+        except LLMOutputError as e:
+            raise ConnectorError("LLM_OUTPUT", "The AI's reply could not be read.", "Try again, or choose another model.") from e
+        there, out, dropped = {catalog.same(k) for k in ctx.catalog.get("metrics") or {}}, [], 0
+        for t in found:
+            cancel.check()
+            name, meaning, formula = (_text(t.get(k)) for k in ("name", "meaning", "calculation"))
+            tables = [x for x in t["tables"] if isinstance(x, str)] if isinstance(t.get("tables"), list) else []
+            if not name or not (meaning or formula) or catalog.same(name) in there or len(out) == MOST_TERMS:
+                continue
+            check = _text(t.get("unsure"))
+            try:
+                if formula:
+                    compared = terms.check(adapter, ctx, formula, tables, lambda q: checked(ctx, adapter, q).run)
+                    known = {str(v) for k in tables for cs in catalog.visible_columns(ctx.catalog["tables"][k] or {}).values() if not level(cs) for v in cs.get("values") or {}}
+                    if new := [v for v in compared if v not in known]:
+                        check = " ".join(filter(None, [f"The app does not know whether {' and '.join(new[:4])} fits your data.", check]))
+                elif set(tables) - set(ctx.catalog["tables"]):
+                    raise ConnectorError("TERM", "It uses a table that is not selected.")
+            except (cancel.Cancelled, ConnectionFailed):
+                raise
+            except Exception as e:  # what the database says about it varies by driver
+                logger.info("a suggested term does not work: %s", type(e).__name__)
+                dropped += 1
+                continue
+            there.add(catalog.same(name))
+            out.append({"name": name, "description": meaning, "sql": formula, "tables": tables, "check": check or ("" if formula else "It has no calculation, so nothing could be checked.")})
+        return {"terms": out, "dropped": dropped}
+
+    def set_term(self, tenant_id: str, ds_id: str, name: str, description: str, sql: str, tables: list[str], replaces: str = "") -> None:
+        """One term of the business context, new or changed."""
+        def change(text: str) -> str:
+            cat = catalog.parse(text)
+            term = {"description": description.strip(), "sql": sql.strip(), "tables": [t for t in tables if t in cat["tables"]]}
+            return editing.edited(text, catalog.with_term(cat, name, {k: v for k, v in term.items() if v}, replaces))
+
+        self._change_context(tenant_id, ds_id, change)
 
     def add_verified(self, tenant_id: str, ds_id: str, question: str, sql: str, replaces: str = "") -> None:
         """Add a known-correct question/SQL pair to the semantic layer. The SQL must pass the guard and run."""

@@ -60,6 +60,8 @@ export interface Result extends Partial<Rows> {
   attempts: { attempt: number; error?: string }[];
   model?: string | null; // that answered it, "provider/model"
   used?: string[]; // the schemas its queries read, when the source has several
+  terms?: string[]; // of the business context, that its queries use
+  calculation?: { name: string; sql: string; tables: string[] } | null; // what it added up, counted or left out
   steps?: Step[];
   followUps?: string[];
   escalated?: { reason: string };

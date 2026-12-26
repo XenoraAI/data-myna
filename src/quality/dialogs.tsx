@@ -55,7 +55,7 @@ export function HintDialog({ source, question, onClose }: { source: string; ques
   const { busy, error, run } = useAction();
   const name = sources.use()?.find((s) => s.id === source)?.name ?? "this source";
   return (
-    <Dialog open onClose={onClose} title="Add a hint" description={`It becomes a rule for ${name}, under Measures and rules in its settings. The AI gets it with every question about this source.`} footer={<>
+    <Dialog open onClose={onClose} title="Add a hint" description={`It becomes a rule for ${name}, under Business terms in its settings. The AI gets it with every question about this source.`} footer={<>
       <Button onClick={onClose}>Cancel</Button>
       <Button variant="primary" busy={busy} disabled={text.trim().length < 3} onClick={() => run(async () => { await api.addHint(source, text.trim()); toast("Hint added to its rules"); onClose(); })}>Add hint</Button>
     </>}>

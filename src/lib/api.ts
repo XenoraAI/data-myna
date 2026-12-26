@@ -2,6 +2,7 @@ import { APP_NAME } from "./name";
 import type { Desktop } from "../../electron/preload";
 import type { Facts } from "../ask/scope";
 import type { Context, Loaded } from "../sources/context";
+import type { Suggestion } from "../sources/suggesting";
 import type { Cell, Message, Result, Rows, Step, Match, SendTo, Vote } from "./nlsql/types";
 
 declare global {
@@ -188,7 +189,7 @@ export const api = {
   createSample: () => call<Datasource>("POST", "/datasources/sample"),
   updateSource: (id: string, b: { name?: string; connection?: Partial<Connection>; settings?: Settings; /** The person agreed that another database does not use everything that was written. Without it the engine asks: LEAVES_TEXT. */ leave?: boolean }) =>
     call<DatasourceDetail & { moved: Moved | null }>("PATCH", ds(id), b),
-  /** Tables with their descriptions, measures and rules, for the form and as text. */
+  /** Tables with their descriptions, terms and rules, for the form and as text. */
   context: (id: string) => call<Loaded>("GET", `${ds(id)}/context`),
   /** `saved`: the text that the person started from; another one there now is a CONFLICT. `base`: the text to save, or with
    *  `context` the one that the form was filled from. `lose`: they agreed that comments go. Without it the engine asks: LOSES_COMMENTS. */
@@ -220,6 +221,9 @@ export const api = {
   /** Asks the AI. */
   testVerified: (id: string, question: string, runId: string) => call<VerifiedTest>("POST", `${ds(id)}/verified/test`, { question, runId }),
   addHint: (id: string, text: string) => call<void>("POST", `${ds(id)}/hints`, { text }),
+  /** Asks the AI. Nothing is saved, and what does not work is left out. */
+  suggestTerms: (id: string, runId: string, schemas: string[]) => call<{ terms: Suggestion[]; dropped: number }>("POST", `${ds(id)}/terms/suggest`, { runId, schemas }),
+  setTerm: (id: string, b: { name: string; description: string; sql: string; tables: string[]; /** Its name before. */ replaces?: string }) => call<void>("PUT", `${ds(id)}/terms`, b),
   cancel: (runId: string) => call<void>("POST", `/cancel/${runId}`),
 
   chats: (q = "") => call<Chat[]>("GET", `/conversations?q=${encodeURIComponent(q)}`),

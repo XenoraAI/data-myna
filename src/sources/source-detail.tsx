@@ -145,7 +145,7 @@ function Answers({ s, done, saver }: Props & { saver?: Saver }) {
   }, [saver, dirty, s.settings]);
   return (
     <div className="max-w-[560px] space-y-5">
-      <Field label="Instructions" hint={<>Write one rule per line, in plain words. The AI reads them for every question on this data source. Hints from the Quality page are kept under {s.connector === "mongodb" ? "Collections" : "Tables"} and context, in Measures and rules.
+      <Field label="Instructions" hint={<>Write one rule per line, in plain words. The AI reads them for every question on this data source. Hints from the Quality page are kept under {s.connector === "mongodb" ? "Collections" : "Tables"} and context, in Business terms.
         {!v.instructions && <> <button type="button" onClick={() => { setV({ ...v, instructions: EXAMPLES }); box.current?.focus(); }} className="font-medium text-accent hover:underline">Insert examples</button></>}</>}>
         {(id) => <textarea ref={box} id={id} rows={6} maxLength={4000} value={v.instructions ?? ""} placeholder={`For example:\n${EXAMPLES}`} onChange={(e) => setV({ ...v, instructions: e.target.value })} className="field placeholder:text-muted" />}
       </Field>
@@ -179,7 +179,7 @@ function Answers({ s, done, saver }: Props & { saver?: Saver }) {
 const firstTab = (s: DatasourceDetail): Place =>
   s.connector === "files" || !s.tables.length || (s.status === "Needs attention" && !s.locked) ? "data" : "connection";
 /** Where the message of a source that needs attention can be acted on. */
-const firstPart = (s: DatasourceDetail): Part => (s.status === "Needs attention" && /: metric /.test(s.statusMessage ?? "") ? "measures" : "tables");
+const firstPart = (s: DatasourceDetail): Part => (s.status === "Needs attention" && /: (metric|term) /.test(s.statusMessage ?? "") ? "terms" : "tables");
 
 /** `adding`: the steps after the first one, for a source that was just saved. Every step stays there, so that going back keeps what was typed. */
 export function SourceDetail({ id, part, adding = false }: { id: string; part?: "tables"; adding?: boolean }) {

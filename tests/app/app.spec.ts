@@ -161,6 +161,103 @@ test("ask, follow up, investigate and open the query", async () => {
   await expect(page.locator("article")).toHaveCount(3);
 });
 
+test("business terms: found, suggested, and set from an answer", async () => {
+  const main = page.getByRole("main"), next = page.getByRole("status", { name: "Next step" }), tab = page.getByRole("radio", { name: /^Business terms/ }), dialog = page.getByRole("dialog");
+  const looks = async (name: string) => { await shot(name); await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(`${name}-dark`); await page.evaluate(() => document.documentElement.classList.remove("dark")); };
+  const open = async () => { await nav("Data sources"); await page.getByRole("button", { name: "Settings for Sample shop" }).click(); };
+  const text = async () => (await page.evaluate(async () => { const { url, token } = await window.desktop.engine() as { url: string; token: string }; const h = { Authorization: `Bearer ${token}` };
+    const all = await (await fetch(`${url}/datasources`, { headers: h })).json(); return (await (await fetch(`${url}/datasources/${all.find((s: { name: string }) => s.name === "Sample shop").id}`, { headers: h })).json()).semanticYaml; })) as string;
+  const start = await text(), put = (yaml: string) => page.evaluate(async (semanticYaml) => { const { url, token } = await window.desktop.engine() as { url: string; token: string }; const h = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    const all = await (await fetch(`${url}/datasources`, { headers: h })).json(); return (await fetch(`${url}/datasources/${all.find((s: { name: string }) => s.name === "Sample shop").id}`, { method: "PATCH", headers: h, body: JSON.stringify({ semanticYaml }) })).status; }, yaml);
+
+  // Without descriptions there is a way too.
+  await open();
+  await expect(next).toContainText("need a description");
+  await shot("139-terms-before-describing");
+  await next.getByRole("button", { name: "Business terms" }).click();
+  await expect(main.getByRole("heading", { name: "Terms", exact: true })).toBeVisible();
+  expect(await put(start.replace(/description: ''/g, "description: Described"))).toBe(200);
+  const before = await text(), asked = await questionsSent();
+
+  // The box leads there, once. The tab stays.
+  await open();
+  await expect(next).toContainText("Tell the AI what your terms mean, for example: Valid order = ");
+  await expect(tab).toHaveText("Business terms (0)");
+  await looks("140-terms-guide");
+  const size = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], was = w.getSize(); w.setSize(880, 560); return was; });
+  await shot("140-terms-guide-small");
+  expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), size);
+  await open();
+  await expect(next).toContainText(/You can ask your (first|next) question now\./);
+
+  // Suggested on a click, and nothing is used before it is accepted and saved.
+  await tab.click();
+  await expect(main.getByText(/Uses 1 AI request\. It sends the names, types and descriptions/)).toBeVisible();
+  expect(await questionsSent()).toBe(asked);
+  await main.getByRole("button", { name: "Suggest with AI" }).click();
+  await main.getByRole("button", { name: "Stop" }).click();
+  await expect(main.getByText("Stopped. Nothing was added.")).toBeVisible();
+  await main.getByRole("button", { name: "Suggest with AI" }).click();
+  const found = main.getByRole("region", { name: "Suggested terms" });
+  await expect(found.getByRole("listitem")).toHaveCount(2);
+  await expect(found).toContainText("1 more was left out, because the calculation does not work with your tables.");
+  await expect(found.getByRole("listitem").nth(1)).toContainText("Please check. The app does not know whether 5000 fits your data.");
+  expect(await questionsSent()).toBe(asked + 2);
+  expect(await text()).toBe(before);
+  await looks("141-suggested-terms");
+  await nav("New question"); // still there afterwards
+  await open();
+  await tab.click();
+  await found.getByRole("button", { name: "Edit Big order" }).click();
+  await found.getByLabel("What it means, in plain words").fill("More than 7,000");
+  await found.getByLabel(/^How it is calculated/).fill("orders.order_amount > 7000");
+  await shot("142-edit-a-suggestion");
+  await found.getByRole("button", { name: "Accept Big order" }).click();
+  await found.getByRole("button", { name: "Remove Net revenue" }).click();
+  await expect(found).toContainText("That was all.");
+  await expect(tab).toHaveText("Business terms (1)");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Changes saved")).toBeVisible();
+  expect(await text()).toContain("orders.order_amount > 7000");
+
+  // Under an answer that adds something up.
+  await nav("New question");
+  await page.getByLabel("Your question").fill("Revenue by month, please");
+  await page.keyboard.press("Enter");
+  const answer = page.locator("article").last(), set = answer.getByRole("button", { name: "Set the term" });
+  await expect(set).toBeVisible();
+  await set.scrollIntoViewIfNeeded();
+  await looks("143-set-the-term");
+  await answer.getByRole("button", { name: "Good answer" }).click(); // then it is right
+  await expect(set).toHaveCount(0);
+  await answer.getByRole("button", { name: "Something is wrong" }).click();
+  await expect(set).toHaveCount(1); // in the box, beside "Correct the query"
+  await shot("144-set-the-term-wrong");
+  await set.click();
+  await expect(dialog.getByLabel("Term", { exact: true })).toHaveValue("Revenue");
+  await expect(dialog.getByLabel("How this answer calculated it")).toHaveValue("SUM(orders.order_amount) WHERE orders.status <> 'cancelled'");
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await page.keyboard.type("Paid orders only");
+  await looks("145-term-dialog");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toContainText("“Revenue” is saved");
+  expect(await text()).toMatch(/Revenue:\n\s+description: Paid orders only\n(?!\s+sql)/);
+  await shot("146-term-saved");
+  await dialog.getByRole("button", { name: "Ask again with this term" }).click();
+  await expect(page.locator("article").last()).toContainText("Uses your term: Revenue");
+  await expect(set).toHaveCount(0);
+  await answer.getByText("Uses your term").scrollIntoViewIfNeeded();
+  await looks("147-uses-your-term");
+  await answer.getByRole("button", { name: "Revenue", exact: true }).click();
+  await expect(dialog.getByLabel("What it means, in plain words")).toHaveValue("Paid orders only");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // As before, for the tests that follow.
+  expect(await put(start)).toBe(200);
+});
+
 test("an answer that was cut says so", async () => {
   await nav("New question");
   await page.getByLabel("Your question").fill("List every order");
@@ -821,6 +918,13 @@ test("adding a data source has the steps of its settings", async () => {
   await expect(here).toHaveText("2. Tables and context");
   await page.getByRole("button", { name: /^bookings/ }).click();
   await page.getByLabel("What guests means").fill("People, not rooms");
+  await page.getByLabel("What day means").fill("The day of the stay");
+  await page.getByLabel("What is in this table?").fill("One row per day");
+  // Then to the business terms, and past them for those who do not want any.
+  const next = main.getByRole("status", { name: "Next step" });
+  await expect(next).toContainText("for example: Active employee = no leaving date.");
+  await next.getByRole("button", { name: "Skip" }).press("Enter");
+  await expect(next).not.toContainText("terms");
   await shot("99-steps-tables");
   await dark("99-steps-tables-dark");
   const size = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], was = w.getSize(); w.setSize(880, 560); return was; });
@@ -1090,15 +1194,16 @@ test("tables and what they mean, in one place", async () => {
   await expect(next).toContainText("The AI");
 
   // What belongs to no table.
-  await page.getByRole("radio", { name: "Measures and rules" }).click();
-  await page.getByRole("button", { name: "Add a measure" }).click();
-  await page.getByLabel("Name", { exact: true }).last().fill("net sales");
-  await expect(page.getByRole("alert")).toContainText("Say how net sales is calculated.");
+  await page.getByRole("radio", { name: /^Business terms/ }).click();
+  await page.getByRole("button", { name: "Add a term" }).click();
+  await page.getByLabel("Term", { exact: true }).last().fill("net sales");
+  await expect(page.getByRole("alert")).toContainText("Say what net sales means.");
   await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await page.getByRole("button", { name: /^More: how it is calculated/ }).last().click();
   await page.getByLabel("How it is calculated, in SQL").last().fill("sum(order_amount - discount_amount)");
   await page.getByRole("button", { name: "Add a rule" }).click();
   await page.keyboard.type("Weeks start on Monday");
-  await both("69-measures");
+  await both("69-business-terms");
 
   // The same as text, with what was not saved, and back.
   await page.getByRole("radio", { name: "Edit as text" }).click();
@@ -1122,7 +1227,7 @@ test("tables and what they mean, in one place", async () => {
   expect(await text()).toContain("Weeks start on Monday");
 
   // A hint that came meanwhile is not overwritten.
-  await page.getByRole("radio", { name: "Measures and rules" }).click();
+  await page.getByRole("radio", { name: /^Business terms/ }).click();
   await page.getByRole("textbox", { name: "Rule 1" }).fill("Weeks start on Sunday");
   await page.evaluate(async () => { const { url, token } = await window.desktop.engine() as { url: string; token: string }; const h = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
     const all = await (await fetch(`${url}/datasources`, { headers: h })).json(); await fetch(`${url}/datasources/${all.find((s: { name: string }) => s.name === "Sample shop").id}/hints`, { method: "POST", headers: h, body: JSON.stringify({ text: "From elsewhere" }) }); });
@@ -1268,7 +1373,7 @@ test("one question about two data sources", async () => {
   await choose("Targets 2026", "Sample shop"); // the next steps start from there
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*Targets 2026/ }).click();
-  await page.getByRole("radio", { name: "Measures and rules" }).click();
+  await page.getByRole("radio", { name: /^Business terms/ }).click();
   await expect(page.getByRole("heading", { name: "Matches with other sources" })).toBeVisible();
   await page.getByRole("button", { name: /Forget the match/ }).scrollIntoViewIfNeeded();
   await shot("55-matches");
@@ -1485,7 +1590,7 @@ test("tables are a tree of their schemas", async () => {
   expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), size);
   // Another look at the page as text and back: what was open is still open.
-  await main.getByRole("radio", { name: "Measures and rules" }).click();
+  await main.getByRole("radio", { name: /^Business terms/ }).click();
   await main.getByRole("radio", { name: "Tables" }).click();
   await expect(knob(long)).toHaveAttribute("aria-expanded", "true");
   // One schema is a root like any other, and open.
@@ -1545,6 +1650,15 @@ c.insert_many([{"team": "A", "held": {"on": f"{(t.year * 12 + t.month - 1 - i) /
     await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.MONGO_WALK_URL!);
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.getByRole("checkbox", { name: "reviews", exact: true })).toBeChecked();
+    await page.getByRole("radio", { name: /^Business terms/ }).click();
+    await page.getByRole("button", { name: "Add a term" }).click();
+    await page.keyboard.type("Rated review"); // the keyboard is in the new term
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("Has a team");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel(/^How it is calculated, as in a MongoDB aggregation/)).toHaveAttribute("placeholder", '{"$sum": "$amount"}');
+    await shot("149-mongodb-term");
     await finish("Reviews");
     await page.getByRole("main").getByRole("button", { name: /New question/ }).click();
     const dark = async (name: string) => { await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(name); await page.evaluate(() => document.documentElement.classList.remove("dark")); };
@@ -1868,6 +1982,19 @@ test("the schemas of a question: chosen, confirmed, changed, edited", async () =
     await expect(step).toHaveCount(0);
     await nav("Data sources");
     await page.getByRole("button", { name: "Settings for Company" }).click();
+    // Terms are suggested only from the schemas that are confirmed.
+    await main.getByRole("tab", { name: "Tables and context" }).click();
+    await main.getByRole("radio", { name: /^Business terms/ }).click();
+    const before2 = await questionsSent(), pick = main.getByRole("form", { name: "Choose the schemas" });
+    await main.getByRole("button", { name: "Suggest with AI" }).click();
+    await expect(pick).toContainText("Which schemas may the AI look at?");
+    expect(await questionsSent()).toBe(before2);
+    await pick.getByRole("checkbox", { name: "public", exact: true }).uncheck();
+    await pick.getByRole("checkbox", { name: "sales", exact: true }).check();
+    await looks("148-terms-schemas");
+    await pick.getByRole("button", { name: "Suggest with AI" }).press("Enter");
+    await expect(main.getByRole("region", { name: "Suggested terms" }).getByRole("listitem")).toContainText("sum(orders.amount)");
+    expect(await questionsSent()).toBe(before2 + 1);
     await main.getByRole("button", { name: "More", exact: true }).first().click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
