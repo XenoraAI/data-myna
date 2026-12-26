@@ -203,8 +203,9 @@ class DatasourceService:
             if b.tables is not None or b.semanticYaml is not None:
                 patch.update(self._checked(text, adapter, live))
                 patch.update(self._state(text, adapter, live))
-            elif connect and text and not moved:
-                patch.update(self._state(text, adapter, live))
+            elif connect and text and not moved:  # like a refresh, because what is seen now counts as known below
+                text = catalog.grown(text, place_repo.get(ds_id, adapter.place())["seen"] or {}, live, adapter.default_schema())
+                patch.update(semantic_yaml=text, **self._state(text, adapter, live))
             if b.tables is None and text:  # the list shows what questions use, also after the text was edited by hand
                 kept = catalog.allowed_ids(catalog.parse(text), adapter.default_schema())
                 patch["tables"] = [t.id for t in live if t.id in kept]
@@ -324,7 +325,8 @@ class DatasourceService:
         ds, name = adapter.default_schema(), adapter.target()[2] if adapter.sqlglot_dialect else adapter.default_schema() or "all databases"
         if not live and not adapter.sqlglot_dialect:  # MongoDB opens any name, also one with a typing error
             raise ConnectorError("DB_NOT_FOUND", f"There is no database {name}, or this login sees no collections in it.", "Check the database name.")
-        old, kept = catalog_or_none(row["semantic_yaml"]), catalog_or_none(place_repo.get(row["id"], adapter.place())["semantic_yaml"])
+        there = place_repo.get(row["id"], adapter.place())
+        old, kept = catalog_or_none(row["semantic_yaml"]), catalog_or_none(there["semantic_yaml"])
         if not adapter.sqlglot_dialect and not (crypto.is_locked(row["secret"]) and row["config"].get("mode") == "uri"):
             old = catalog.rehomed(old, self._before(row).default_schema(), ds)
         cat = self._carried(old, adapter, live)
@@ -334,12 +336,16 @@ class DatasourceService:
                                  "They are kept and come back when you connect to the old database again.")
         stayed = len(cat["tables"])
         if kept["tables"]:
-            cat = catalog.together(cat, self._carried(kept, adapter, live))
+            # As it was, like after a refresh: what names a column that is gone since then is said, and not dropped.
+            with_fields(adapter, live, kept)
+            cat = catalog.together(cat, catalog.parse(catalog.grown(there["semantic_yaml"], there["seen"] or {}, live, ds)))
         text = catalog.dump(cat) if cat["tables"] else ""
         patch = {"semantic_yaml": text, "tables": [t.id for t in live if catalog.table_key(t, ds) in cat["tables"]], "stats": stats(cat, live, ds),
                  "status": "Connected" if text else "Needs attention",
                  "status_message": None if text else f"{f'You changed the database to {name}' if ds else 'This data source uses all databases now'}. Select {'tables' if adapter.sqlglot_dialect else 'collections'} to ask questions about"}
-        return patch, {"database": name, "stayed": stayed, "back": len(cat["tables"]) - stayed}
+        if kept["tables"]:
+            patch.update(self._state(text, adapter, live))
+        return patch, {"database": name, "stayed": stayed, "back": len(patch["tables"]) - stayed}
 
     def _carried(self, old: dict, adapter: DatabaseAdapter, live: list[Table]) -> dict:
         with_fields(adapter, live, old)

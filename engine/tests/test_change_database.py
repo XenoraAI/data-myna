@@ -176,3 +176,25 @@ def test_refresh_says_what_is_new_and_gone(shop):
     finally:
         drop(shop.kind)
         make(shop.kind)
+
+
+@pytest.mark.parametrize("way", ["same", "back"])
+def test_a_column_renamed_before_the_connection_is_saved(shop, way):
+    """Saving the connection, or coming back from another database, says it and learns the new name, as Refresh does."""
+    if shop.kind == "mongodb" or shop.mode == "uri":
+        pytest.skip("the tables are changed with SQL, and once is enough")
+    if way == "back":
+        shop.to("dm_other", leave=True)
+    try:
+        sql(shop.kind, "dm_one", "exec sp_rename 'customers.name', 'title', 'COLUMN'" if shop.kind == "sqlserver" else "alter table customers rename column name to title")
+        r = shop.to("dm_one").json()
+        for r in (r, shop.api.post(f"{shop.at}/refresh", json={}).json()):
+            assert r["status"] == "Needs attention" and "customers.name" in r["statusMessage"] and r["tables"] == shop.ids
+            cat = yaml.safe_load(r["semanticYaml"])
+            assert "title" in cat["tables"]["customers"]["columns"] and cat["tables"]["customers"]["description"] == NOTE
+            assert cat["verified_queries"][0]["question"] == "Who?"  # not lost: the person corrects it
+        sent = shop.sent()
+        assert "title" in sent and "4321" not in sent and "Who?" not in sent
+    finally:
+        drop(shop.kind)
+        make(shop.kind)

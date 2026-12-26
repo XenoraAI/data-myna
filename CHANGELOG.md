@@ -50,6 +50,7 @@ Versions follow [semver](https://semver.org).
 - A CA certificate that you paste is now checked with "Use it if the server offers it" too, for every kind of database. Before, that option did not look at it.
 - The connection test of MongoDB says whether the connection is encrypted. When encryption is the problem, the app says which option to change, for every kind of database.
 - Fields no longer says that a password is saved when only a connection string is.
+- A table that changed before you save the connection, or before you come back to an earlier database, is noticed as with Refresh: new columns are used, and what names a column that is gone is kept and shown under "Needs attention". Before, new columns could stay unknown, and a verified question could disappear without a word.
 
 ## 1.2.0, not released yet
 
