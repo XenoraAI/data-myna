@@ -26,11 +26,28 @@ _MECHANISMS = {"DEFAULT", "SCRAM-SHA-1", "SCRAM-SHA-256", "PLAIN", "MONGODB-X509
 _FILE_OPTIONS = {"tlscertificatekeyfile", "tlscertificatekeyfilepassword", "tlscafile", "tlscrlfile"}
 _AUTH_CODES = (18, 8000)  # AuthenticationFailed, Atlas "bad auth"
 
+_ENCODE = ("In a connection string, write these characters of a user name or password as codes: "
+           "@ is %40, : is %3A, / is %2F, ? is %3F, # is %23, % is %25. Or use Fields, where you type the password as it is.")
+
 READ_STAGES = {"$match", "$project", "$group", "$sort", "$limit", "$skip", "$unwind", "$lookup", "$count",
                "$addFields", "$set", "$unset", "$facet", "$bucket", "$bucketAuto", "$sortByCount",
                "$replaceRoot", "$replaceWith", "$sample", "$graphLookup", "$densify", "$fill", "$setWindowFields"}
 # $unionWith reads another collection, also from inside $lookup / $facet pipelines.
 BANNED_ANYWHERE = {"$out", "$merge", "$unionWith", "$function", "$accumulator", "$where"}
+
+
+def _check_sign_in_part(uri: str) -> None:
+    """user:password@ of a connection string. The driver's own errors for it are for programmers. Never quotes any of it."""
+    rest = uri.partition("://")[2]
+    head = re.split("[/?]", rest, maxsplit=1)[0]
+    user = head.rpartition("@")[0]
+    if re.search(r"<[^<>]*password>", user, re.I):
+        raise ConnectorError("BAD_URI", "The connection string still has a placeholder for the password.",
+                             "Put your own password in its place, without the < and >.")
+    # a / or ? in the password: what is left of it stands where a port should be
+    cut = "@" not in head and "@" in rest and any(not re.fullmatch(r"([^:]*|\[.*\])(:\d*)?", h) for h in head.split(","))
+    if cut or "@" in user or user.count(":") > 1 or re.search(r"%(?![0-9a-f]{2})", user, re.I):
+        raise ConnectorError("BAD_URI", "The user name or password in the connection string has a special character.", _ENCODE)
 
 
 def _bson_type(v) -> tuple[str, str]:
@@ -141,6 +158,8 @@ class MongoAdapter(DatabaseAdapter):
     def _uri(self) -> str:
         c = self.cfg
         if c.mode == "uri" and c.uri:
+            if not c.x509:
+                _check_sign_in_part(c.uri)
             # ponytail: mongodb+srv checks the SRV name only, not the hosts the record points at
             # split like the driver does: urlparse also ends the host list at "#" and would miss the hosts after it
             hosts = re.split(r"[/?]", c.uri.split("://", 1)[-1], maxsplit=1)[0].rsplit("@", 1)[-1].split(",")
@@ -199,8 +218,12 @@ class MongoAdapter(DatabaseAdapter):
                 opts = {"tls": True, "authMechanism": "MONGODB-X509", "authSource": "$external", "tlsCertificateKeyFile": cert}
             if ca and (cert or self.cfg.mode == "uri" or self.cfg.ssl_mode != "disable"):
                 opts["tlsCAFile"] = ca
-            client = MongoClient(self._uri(), serverSelectionTimeoutMS=ms, connectTimeoutMS=ms,
-                                 readPreference=self.cfg.read_preference or "primary", appname="datamyna", **opts)
+            uri = self._uri()
+            try:
+                client = MongoClient(uri, serverSelectionTimeoutMS=ms, connectTimeoutMS=ms,
+                                     readPreference=self.cfg.read_preference or "primary", appname="datamyna", **opts)
+            except (ConfigurationError, ValueError) as e:
+                raise self._bad_address(e) from e
             try:
                 yield client
             except ServerSelectionTimeoutError as e:
@@ -215,6 +238,8 @@ class MongoAdapter(DatabaseAdapter):
                                            "For certificate sign-in, the server must also trust your certificate.") from e
                 raise ConnectionFailed("NETWORK_UNREACHABLE", "Could not reach the MongoDB server.",
                                        self._reach_hint("refused" in str(e).lower())) from e
+            except ConfigurationError as e:
+                raise self._bad_address(e) from e
             except OperationFailure as e:
                 if e.code not in _AUTH_CODES:
                     raise
@@ -228,12 +253,33 @@ class MongoAdapter(DatabaseAdapter):
         host, port = (m[1], m[2]) if m else ("", "") if c.mode == "uri" else (c.host, c.port)
         if refused and host:
             return reach_hint(host, int(port or 27017), "MongoDB", True)
-        return "Check that the firewall or the Atlas IP access list lets this computer in."
+        return ("With MongoDB Atlas, add this computer's IP address to the IP access list (Network Access), and check that the cluster "
+                "is not paused. Otherwise check the host, and that the firewall lets this computer in.")
+
+    @staticmethod
+    def _bad_address(e: Exception) -> ConnectorError:
+        if "DNS" in str(e) or "SRV" in str(e):
+            return ConnectionFailed("DNS_FAILED", "The address of the MongoDB server was not found.",
+                                    "Check the host name. mongodb+srv:// is only for names such as cluster0.abcde.mongodb.net, without a port.")
+        return ConnectorError("BAD_URI", "The connection string could not be read.",
+                              "It looks like mongodb+srv://user:password@cluster0.abcde.mongodb.net/database. After mongodb+srv:// there is no port.")
 
     def _auth_error(self, e: OperationFailure) -> ConnectionFailed:
-        return ConnectionFailed("AUTH_FAILED", str((e.details or {}).get("errmsg", e)),
-                                "Create a $external user whose name is the certificate's subject." if self.cfg.x509
-                                else "Check the username, password and auth database.")
+        said = str((e.details or {}).get("errmsg", e))
+        if self.cfg.x509:
+            return ConnectionFailed("AUTH_FAILED", said, "Create a $external user whose name is the certificate's subject.")
+        if "auth" not in said.lower():  # Atlas has one code for many things
+            return ConnectionFailed("AUTH_FAILED", said, "Check what this user may do.")
+        uri = self.cfg.uri if self.cfg.mode == "uri" else ""
+        hint = ("Check both. With MongoDB Atlas, this is a user from Database Access, not your Atlas account. " if ".mongodb.net" in (uri or self.cfg.host)
+                else "Check both. ")
+        if not uri:
+            hint += "Check the sign-in database too: it is the one where the user was created, usually admin."
+        else:
+            hint += _ENCODE
+            if "authsource=" not in uri.lower():
+                hint += " If the user was created in another database, add authSource, such as ?authSource=admin."
+        return ConnectionFailed("AUTH_FAILED", "MongoDB did not accept the user name or password.", hint)
 
     def test(self) -> TestResult:
         steps = {s.id: s for s in [Step("dns", "Resolve host"), Step("net", "Reach the server"),
@@ -260,8 +306,8 @@ class MongoAdapter(DatabaseAdapter):
                         err = self._auth_error(e)
                         steps["auth"].state, steps["auth"].detail = "failed", err.message
                         raise err
-                    except ServerSelectionTimeoutError as e:
-                        steps["auth"].state, steps["auth"].detail = "failed", str(e).split(",")[0]
+                    except ServerSelectionTimeoutError:
+                        steps["net"].state = "failed"  # it never came to signing in
                         raise  # _client() explains it
                     steps["auth"].state = "passed"
                 result.serverVersion = f"MongoDB {info.get('version', '')}"
@@ -290,7 +336,10 @@ class MongoAdapter(DatabaseAdapter):
             result.latencyMs = round((time.perf_counter() - t_start) * 1000)
         except ConnectorError as e:
             if e.code == "DNS_FAILED":  # found by check_host, before the DNS step
-                steps["dns"].state, steps["dns"].detail = "failed", steps["dns"].detail or e.message
+                steps["dns"].state, steps["dns"].detail, steps["net"].state = "failed", e.message, "skipped"
+            elif e.code == "BAD_URI":
+                steps["dns"].state = steps["net"].state = "skipped"
+                steps["dns"].detail = None
             result.error = {"code": e.code, "message": e.message, "hint": e.hint}
         except PyMongoError as e:
             result.error = {"code": "MONGO_ERROR", "message": str(e).split(",")[0], "hint": None}

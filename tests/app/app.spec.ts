@@ -60,7 +60,7 @@ test.beforeAll(async ({}, info) => {
   const local = page.getByRole("listitem").filter({ hasText: "Local or custom server" });
   await local.getByRole("button", { name: "Connect" }).click();
   await local.getByLabel("Server address").fill("http://127.0.0.1:9999/v1");
-  await local.getByLabel("API key").fill("test-key");
+  await local.getByLabel(/^API key/).fill("test-key");
   await local.getByRole("button", { name: "Check and save" }).click();
   await expect(local.getByText("Ready")).toBeVisible();
   await nav("New question");
@@ -92,10 +92,10 @@ test("first start: connect a model and the sample data", async () => {
   await shot("67-network-address");
   await local.getByLabel("Server address").fill("http://127.0.0.1:9999/v1");
   await expect(local.getByRole("alert")).toHaveCount(0);
-  await local.getByLabel("API key").fill("wrong");
+  await local.getByLabel(/^API key/).fill("wrong");
   await local.getByRole("button", { name: "Check and save" }).click();
   await expect(local.getByRole("alert")).toBeVisible();
-  await local.getByLabel("API key").fill("test-key");
+  await local.getByLabel(/^API key/).fill("test-key");
   await local.getByRole("button", { name: "Check and save" }).click();
   await expect(local.getByText("Ready")).toBeVisible();
   await logosLoad(5);
@@ -603,6 +603,67 @@ test("a data source asks what to open", async () => {
   await expect(page.getByRole("button", { name: "Settings for till" })).toHaveCount(0);
 });
 
+test("hidden fields can be looked at, for every kind of data source", async () => {
+  const main = page.getByRole("main"), secret = "mongodb+srv://ann:Win@ter@cluster0.abcde.mongodb.net/a_database_with_a_long_name?retryWrites=true&w=majority";
+  for (const [kind, logo] of [["PostgreSQL", "a"], ["MySQL", "b"], ["MariaDB", "c"], ["SQL Server", "d"], ["MongoDB", "e"]]) {
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await page.getByRole("button", { name: kind, exact: true }).click();
+    const password = page.getByLabel("Password", { exact: true });
+    await password.fill(`Winter ${logo}`);
+    await expect(password).toHaveAttribute("type", "password");
+    await page.getByRole("button", { name: "Show password" }).click();
+    await expect(password).toHaveAttribute("type", "text");
+    await expect(password).toHaveValue(`Winter ${logo}`);
+    await page.getByRole("radio", { name: "Connection string" }).click();
+    await expect(page.getByLabel("Connection string", { exact: true }).last()).toHaveAttribute("type", "password");
+    await expect(page.getByRole("button", { name: "Show connection string" })).toBeVisible();
+    await page.getByRole("radio", { name: "Fields" }).click();
+    await expect(password).toHaveAttribute("type", "password"); // hidden again
+  }
+  await page.getByRole("radio", { name: "Connection string" }).click();
+  const field = page.getByLabel("Connection string", { exact: true }).last();
+  await field.fill(secret);
+  await shot("87-string-hidden");
+  await field.evaluate((el: HTMLInputElement) => el.setSelectionRange(5, 9));
+  await page.getByRole("button", { name: "Show connection string" }).click();
+  await expect(field).toBeFocused();
+  expect(await field.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.spellcheck, el.autocomplete, el.scrollWidth > el.clientWidth])).toEqual([5, 9, false, "off", true]);
+  // The keyboard alone: Tab, then Space. The form is not sent.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Hide connection string" })).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(main.getByRole("status")).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(field).toHaveValue(secret);
+  // The engine itself says it, before it goes anywhere.
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(main.getByRole("status")).toContainText("The user name or password in the connection string has a special character.");
+  await expect(main.getByRole("status")).toContainText("@ is %40");
+  await expect(main.getByText("where you type the password as it is")).toBeInViewport();
+  await shot("88-string-shown");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot("89-dark-string-shown");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  await nav("Settings");
+  await main.getByRole("listitem").filter({ hasText: "Anthropic" }).getByRole("button", { name: "Add key" }).click();
+  await main.getByLabel("API key", { exact: true }).fill("not-a-key");
+  await main.getByRole("button", { name: "Show API key" }).click();
+  await expect(main.getByLabel("API key", { exact: true })).toHaveAttribute("type", "text");
+  await shot("90-key-shown");
+  // A saved password is not sent to the page: it says that there is one.
+  await page.route((u) => /\/datasources\/[^/]+$/.test(u.pathname), async (route) => { const r = await route.fetch(), s = await r.json(); await route.fulfill({ response: r, json: { ...s, connector: "mongodb", connection: { mode: "uri", hasPassword: true, uriDisplay: "cluster0.abcde.mongodb.net/shop" } } }); });
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Settings for Shop Visits" }).click();
+  await page.getByRole("tab", { name: "Connection" }).click();
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAttribute("placeholder", "Saved. Paste a new one to replace it.");
+  await shot("91-saved-string");
+  await page.unrouteAll();
+  await nav("New question");
+});
+
 test("loaded files are a SQL database: edit, make tables, load again, undo", async () => {
   const csv = path.join(userData, "stock.csv"), other = path.join(userData, "shops.csv");
   const text = "item,pieces\nLamp,4\nLamp,4\nMug,9\n";
@@ -839,7 +900,7 @@ test("a real PostgreSQL database", async () => {
   await page.getByRole("button", { name: "Add data source" }).click();
   await page.getByRole("button", { name: "PostgreSQL" }).click();
   await page.getByRole("radio", { name: "Connection string" }).click();
-  await page.getByLabel("Connection string").last().fill(process.env.PG_TEST_URL!);
+  await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.PG_TEST_URL!);
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByRole("heading", { name: "Choose tables" })).toBeVisible();
   await page.getByRole("textbox", { name: "Name" }).fill("Test database");
@@ -883,7 +944,7 @@ test("connect without a database name, choose it, and change it later", async ()
     await page.getByLabel("Host").fill(at.hostname);
     await page.getByLabel("Port", { exact: true }).fill(at.port);
     await page.getByLabel("User name").fill(at.username);
-    await page.getByLabel("Password").fill(at.password);
+    await page.getByLabel("Password", { exact: true }).fill(at.password);
     await shot("40-connect");
     await page.getByRole("button", { name: "Connect" }).click();
     await expect(page.getByRole("heading", { name: "Choose a database" })).toBeVisible();

@@ -1,8 +1,9 @@
 import { APP_NAME } from "@/lib/name";
 import { Check, CircleAlert, Minus, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Connection, Connector, TestResult } from "@/lib/api";
 import { cx, Field, Input, Segmented, Select } from "@/ui/primitives";
+import { SecretInput } from "@/ui/secret-input";
 import { ChooseDatabase } from "./database-picker";
 import { kindOf } from "./kinds";
 
@@ -29,8 +30,8 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
       <Segmented label="How to connect" value={c.mode} onChange={(mode) => set({ mode })} options={[{ value: "fields", label: "Fields" }, { value: "uri", label: "Connection string" }]} />
       {c.mode === "uri" ? <>
         <Field label="Connection string" hint={saved ? `Saved: ${c.uriDisplay ?? "hidden"}. Leave blank to keep it.` : "Encrypted on this computer."}>
-          {(id) => <Input id={id} type="password" value={c.uri} onChange={(e) => set({ uri: e.target.value, chosenDatabase: "" })} className="font-mono"
-            placeholder={mongo ? "mongodb+srv://user:password@cluster.example.net/shop" : `${kind === "postgres" ? "postgresql" : kind === "sqlserver" ? "mssql" : kind}://user:password@host:${kindOf(kind)!.port}/shop`} />}
+          {(id) => <SecretInput id={id} what="connection string" value={c.uri} onChange={(e) => set({ uri: e.target.value, chosenDatabase: "" })} className="font-mono"
+            placeholder={saved && c.uriDisplay ? "Saved. Paste a new one to replace it." : mongo ? "mongodb+srv://user:password@cluster.example.net/shop" : `${kind === "postgres" ? "postgresql" : kind === "sqlserver" ? "mssql" : kind}://user:password@host:${kindOf(kind)!.port}/shop`} />}
         </Field>
         {saved && <div className="flex items-center gap-3">{c.chosenDatabase && <span>Database: <span className="font-medium">{c.chosenDatabase}</span></span>}<ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} /></div>}
       </> : <>
@@ -42,7 +43,7 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
         <div className="grid grid-cols-2 gap-3">
           {text("User name", "username", { placeholder: kindOf(kind)!.user && `for example ${kindOf(kind)!.user}`, error: tried && userMissing(kind, c) ? "Enter the user name." : undefined })}
           <Field label="Password" hint={saved && c.hasPassword ? "Leave blank to keep the saved one." : undefined}>
-            {(id) => <Input id={id} type="password" value={c.password} placeholder={saved && c.hasPassword ? "••••••••" : ""} onChange={(e) => set({ password: e.target.value })} />}
+            {(id) => <SecretInput id={id} what="password" value={c.password} placeholder={saved && c.hasPassword ? "Saved. Type to replace it." : ""} onChange={(e) => set({ password: e.target.value })} />}
           </Field>
           {saved ? text("Database", "database") : text("Database (optional)", "database", { hint: "Leave blank to choose after connecting." })}
           {(kind === "postgres" || kind === "sqlserver") && (saved || c.database.trim()) && text("Schema", "defaultSchema")}
@@ -67,8 +68,10 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
 
 export function TestSteps({ result }: { result: TestResult }) {
   const icon = { passed: Check, warning: CircleAlert, failed: X, skipped: Minus };
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!result.ok) box.current?.scrollIntoView({ block: "nearest" }); }, [result]); // the reason is at its end
   return (
-    <div className="selectable space-y-2 rounded-xl border p-4" role="status">
+    <div ref={box} className="selectable scroll-my-4 space-y-2 rounded-xl border p-4" role="status">
       <ul className="space-y-1.5">
         {result.steps.map((s) => {
           const I = icon[s.state];

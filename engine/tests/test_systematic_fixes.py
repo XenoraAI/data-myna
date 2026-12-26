@@ -273,3 +273,45 @@ def test_atlas_ip_refusal_is_not_reported_as_a_certificate_problem(monkeypatch, 
     with pytest.raises(ConnectionFailed) as e, adapter._client():
         raise ServerSelectionTimeoutError(f"SSL handshake failed: {host}:27017: [SSL: {alert}]")
     assert e.value.code == code
+
+
+@pytest.mark.parametrize("uri, says", [
+    ("mongodb+srv://ann:Wint@er@c0.x.mongodb.net/shop", "special character"), ("mongodb://ann:Wint/er@127.0.0.1:1/shop", "special character"),
+    ("mongodb://ann:Wint?er@127.0.0.1:1/shop", "special character"), ("mongodb://ann:Wint:er@127.0.0.1:1/shop", "special character"),
+    ("mongodb://ann:Wint%er@127.0.0.1:1/shop", "special character"), ("mongodb+srv://ann:<db_password>@c0.x.mongodb.net/", "placeholder"),
+    ("mongo://ann:Winter@127.0.0.1/shop", "could not be read"),
+    ("mongodb://ann:Wint%40er@127.0.0.1:1,127.0.0.1:2/shop?appName=a@b", "Could not reach"),
+    ("mongodb://127.0.0.1:1,127.0.0.1:2/shop?appName=a@b", "Could not reach"),
+])
+def test_a_mongodb_string_that_does_not_work_says_why(uri, says):
+    from adapters.mongo import MongoAdapter
+    got = MongoAdapter(ConnectionConfig(mode="uri", uri=uri, timeout=1)).test()
+    assert not got.ok and says in got.error["message"], got.error
+    assert "Wint" not in str(got) and "RFC" not in str(got)
+    assert ("%40" in got.error["hint"]) == (says == "special character")
+    assert next(s for s in got.steps if s.id == "auth").state == "skipped"  # it never came to signing in
+
+
+@pytest.mark.parametrize("cfg, said, in_hint, not_in_hint", [
+    ({"mode": "uri", "uri": "mongodb+srv://ann:Winter@c0.x.mongodb.net/shop"}, "bad auth : authentication failed", ["Database Access", "%40", "authSource"], []),
+    ({"mode": "uri", "uri": "mongodb://ann:Winter@db.example.com/shop?authSource=admin"}, "Authentication failed.", ["%40"], ["authSource", "Atlas"]),
+    ({"host": "db.example.com", "username": "ann", "password": "Winter"}, "Authentication failed.", ["sign-in database"], ["%40"]),
+])
+def test_a_refused_mongodb_login_says_what_to_check(monkeypatch, cfg, said, in_hint, not_in_hint):
+    from pymongo.errors import OperationFailure
+
+    from adapters import mongo
+
+    class Client:
+        def server_info(self):
+            raise OperationFailure(said, 8000, {"errmsg": said})
+
+        def close(self):
+            pass
+    monkeypatch.setattr(mongo, "MongoClient", lambda *a, **k: Client())
+    monkeypatch.setattr(mongo, "check_host", lambda *a, **k: None)
+    monkeypatch.setattr(mongo, "resolve_and_reach", lambda *a, **k: None)
+    got = mongo.MongoAdapter(ConnectionConfig(**cfg)).test()
+    assert got.error["message"] == "MongoDB did not accept the user name or password."
+    assert all(x in got.error["hint"] for x in in_hint) and not any(x in got.error["hint"] for x in not_in_hint)
+    assert next(s for s in got.steps if s.id == "auth").state == "failed" and "Winter" not in str(got)
