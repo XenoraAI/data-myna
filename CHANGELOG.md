@@ -2,7 +2,7 @@
 
 Versions follow [semver](https://semver.org).
 
-## 1.3.0, not released yet
+## 1.3.0, 2026-12-26
 
 This version also brings what 1.2.0 below has: the Quality page, and the fixes for Linux.
 
