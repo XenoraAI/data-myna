@@ -25,11 +25,12 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
     <Field label={label} hint={hint}>{(id) => <textarea id={id} rows={3} spellCheck={false} value={c[key]} placeholder={saved && key === "clientCert" ? "Saved. Paste a new one to replace it." : "-----BEGIN CERTIFICATE-----"} onChange={(e) => set({ [key]: e.target.value })} className="field font-mono text-xs" />}</Field>
   );
   const mongo = kind === "mongodb";
+  const keeps = !!saved && c.hasPassword && !c.uriDisplay; // of a saved connection string, the password is not known
   return (
     <div className="space-y-4">
       <Segmented label="How to connect" value={c.mode} onChange={(mode) => set({ mode })} options={[{ value: "fields", label: "Fields" }, { value: "uri", label: "Connection string" }]} />
       {c.mode === "uri" ? <>
-        <Field label="Connection string" hint={`${saved ? `Saved: ${c.uriDisplay ?? "hidden"}. Leave blank to keep it.` : "Encrypted on this computer."}${mongo ? " With a database name at its end, such as /shop, only that database is used. Without one, every database that this user may read. /admin is only where you sign in, so it counts as none." : ""}`}>
+        <Field label="Connection string" hint={`${saved && c.uriDisplay ? `Saved: ${c.uriDisplay}. Leave blank to keep it.` : "Encrypted on this computer."}${mongo ? " With a database name at its end, such as /shop, only that database is used. Without one, every database that this user may read. /admin is only where you sign in, so it counts as none." : ""}`}>
           {(id) => <SecretInput id={id} what="connection string" value={c.uri} onChange={(e) => set({ uri: e.target.value, chosenDatabase: "" })} className="font-mono"
             placeholder={saved && c.uriDisplay ? "Saved. Paste a new one to replace it." : mongo ? "mongodb+srv://user:password@cluster.example.net/" : `${kind === "postgres" ? "postgresql" : kind === "sqlserver" ? "mssql" : kind}://user:password@host:${kindOf(kind)!.port}/shop`} />}
         </Field>
@@ -42,8 +43,8 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
         {mongo && <label className="flex items-center gap-2"><input type="checkbox" checked={c.srv} onChange={(e) => set({ srv: e.target.checked })} className="accent-(--accent)" />The host is an SRV name, as in MongoDB Atlas</label>}
         <div className="grid grid-cols-2 gap-3">
           {text("User name", "username", { placeholder: kindOf(kind)!.user && `for example ${kindOf(kind)!.user}`, error: tried && userMissing(kind, c) ? "Enter the user name." : undefined })}
-          <Field label="Password" hint={saved && c.hasPassword ? "Leave blank to keep the saved one." : undefined}>
-            {(id) => <SecretInput id={id} what="password" value={c.password} placeholder={saved && c.hasPassword ? "Saved. Type to replace it." : ""} onChange={(e) => set({ password: e.target.value })} />}
+          <Field label="Password" hint={keeps ? "Leave blank to keep the saved one." : undefined}>
+            {(id) => <SecretInput id={id} what="password" value={c.password} placeholder={keeps ? "Saved. Type to replace it." : ""} onChange={(e) => set({ password: e.target.value })} />}
           </Field>
           {saved && !mongo ? text("Database", "database") : text("Database (optional)", "database", { hint: mongo ? "Leave blank for every database that this user may read." : "Leave blank to choose after connecting." })}
           {(kind === "postgres" || kind === "sqlserver") && (saved || c.database.trim()) && text("Schema", "defaultSchema")}

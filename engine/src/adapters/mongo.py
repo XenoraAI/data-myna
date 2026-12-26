@@ -2,6 +2,8 @@
 checked against an allow-list of read-only stages."""
 import json
 import re
+import socket
+import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -13,7 +15,8 @@ from pymongo.errors import ConfigurationError, ExecutionTimeout, OperationFailur
 
 from urllib.parse import urlparse
 
-from adapters.base import check_host, json_safe, reach_hint, resolve_and_reach, timed, tls_files
+from adapters.base import (NO_TLS_HINT, ONLY_TLS_HINT, check_host, json_safe, reach_hint, resolve_and_reach, timed, tls_files,
+                           tls_step)
 from common import cancel
 from common.logger import get_logger
 from domain.errors import ConnectionFailed, ConnectorError
@@ -208,20 +211,77 @@ class MongoAdapter(DatabaseAdapter):
             hosts = c.host if c.srv else f"{c.host}:{c.port or 27017}"
         return f"{hosts.lower()}/{self.default_schema()}"
 
+    @property
+    def _srv(self) -> bool:
+        c = self.cfg
+        return c.uri.lower().startswith("mongodb+srv:") if c.mode == "uri" and c.uri else c.srv
+
+    def _hosts(self) -> list[tuple[str, int]]:
+        c = self.cfg
+        if c.mode != "uri" or not c.uri:
+            return [(c.host, int(c.port or 27017))]
+        # split like the driver does: urlparse also ends the host list at "#" and would miss the hosts after it
+        out = []
+        for h in re.split(r"[/?]", c.uri.split("://", 1)[-1], maxsplit=1)[0].rsplit("@", 1)[-1].split(","):
+            host, _, port = h.rpartition(":") if not h.endswith("]") else (h, "", "")
+            out.append(((host or h).strip("[]"), int(port) if port.isdigit() else 27017))
+        return out
+
+    def _use_tls(self) -> bool:
+        """MongoDB has TLS on or off, and with TLS the driver always checks the certificate. Call _uri() first: it checks the hosts."""
+        c = self.cfg
+        if c.x509 or c.ssl_mode.startswith("verify"):  # never less than asked
+            return True
+        if c.mode == "uri" and c.uri:
+            said = {n.lower(): v.lower() for n, _, v in (o.partition("=") for o in re.split("[&;]", c.uri.partition("?")[2]))}
+            own = said.get("tls", said.get("ssl"))
+            if own is not None:
+                return own != "false"
+            if any(n.startswith("tls") for n in said):  # a certificate, or how to check one
+                return True
+        if self._srv:
+            return True
+        if c.ssl_mode == "disable":
+            return False
+        return c.ssl_mode == "require" or bool(c.ca_cert) or self._offers_tls() is not False
+
+    def _offers_tls(self) -> bool | None:
+        """Does the server answer in TLS, whatever its certificate? None: it could not be asked, so nobody may take that for a no.
+        Nothing secret is sent."""
+        if self._srv:
+            return None
+        ctx = ssl.create_default_context()
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        for host, port in self._hosts():
+            if "%2f" in host.lower():  # a socket file on this computer
+                return False
+            try:
+                # the driver uses only IPv4 for this name
+                sock = socket.create_connection(("127.0.0.1" if host == "localhost" else host, port), timeout=min(self.cfg.timeout, 5))
+            except (OSError, UnicodeError):
+                continue
+            with sock:
+                try:
+                    ctx.wrap_socket(sock, server_hostname=host).close()
+                    return True
+                except (ssl.SSLEOFError, ssl.SSLZeroReturnError, ConnectionError):  # a server without TLS hangs up
+                    return False
+                except ssl.SSLError as e:
+                    return e.reason not in ("WRONG_VERSION_NUMBER", "RECORD_LAYER_FAILURE")  # it answered, but not in TLS
+                except OSError:
+                    return None
+        return None
+
     def _uri(self) -> str:
         c = self.cfg
         if c.mode == "uri" and c.uri:
             if not c.x509:
                 _check_sign_in_part(c.uri)
             # ponytail: mongodb+srv checks the SRV name only, not the hosts the record points at
-            # split like the driver does: urlparse also ends the host list at "#" and would miss the hosts after it
-            hosts = re.split(r"[/?]", c.uri.split("://", 1)[-1], maxsplit=1)[0].rsplit("@", 1)[-1].split(",")
-            srv = c.uri.lower().startswith("mongodb+srv:")
-            for h in hosts:
-                host, _, port = h.rpartition(":") if not h.endswith("]") else (h, "", "")
+            hosts = self._hosts()
+            for host, port in hosts:
                 # an SRV name needs no address of its own, and a replica set may have a member that is gone
-                check_host((host or h).strip("[]"), int(port) if port.isdigit() else 27017,
-                           must_resolve=not srv and len(hosts) == 1)
+                check_host(host, port, must_resolve=not self._srv and len(hosts) == 1)
             uri = re.sub(r"//[^@/]*@", "//", c.uri) if c.x509 else c.uri  # the certificate replaces user:password
             base, _, query = uri.partition("?")
             keep = []
@@ -244,8 +304,6 @@ class MongoAdapter(DatabaseAdapter):
         params = [f"authSource={quote_plus(c.auth_source or 'admin')}"]
         if c.replica_set:
             params.append(f"replicaSet={quote_plus(c.replica_set)}")
-        if c.ssl_mode != "disable":  # MongoDB: TLS is on or off, and always checks the server
-            params.append("tls=true")
         return f"{scheme}://{auth}{host}/{quote_plus(c.database)}?{'&'.join(params)}"
 
     def _db_name(self, client) -> str:
@@ -266,12 +324,13 @@ class MongoAdapter(DatabaseAdapter):
         an SRV lookup."""
         ms = self.cfg.timeout * 1000
         with tls_files(self.cfg) as (cert, ca):
-            opts = {}
+            uri = re.sub("([?&;])ssl=", r"\1tls=", self._uri(), flags=re.I)  # one name, which "tls" below can replace
+            self._encrypted = self._use_tls()
+            opts = {"tls": self._encrypted}
             if cert:
-                opts = {"tls": True, "authMechanism": "MONGODB-X509", "authSource": "$external", "tlsCertificateKeyFile": cert}
-            if ca and (cert or self.cfg.mode == "uri" or self.cfg.ssl_mode != "disable"):
+                opts |= {"authMechanism": "MONGODB-X509", "authSource": "$external", "tlsCertificateKeyFile": cert}
+            if ca and self._encrypted:
                 opts["tlsCAFile"] = ca
-            uri = self._uri()
             try:
                 client = MongoClient(uri, serverSelectionTimeoutMS=ms, connectTimeoutMS=ms,
                                      readPreference=self.cfg.read_preference or "primary", appname="datamyna", **opts)
@@ -285,10 +344,8 @@ class MongoAdapter(DatabaseAdapter):
                     raise ConnectionFailed("NETWORK_UNREACHABLE", "MongoDB Atlas refused the connection.",
                                            "Add this computer's IP address to the Atlas IP access list (Network Access), "
                                            "and check that the cluster is not paused.") from e
-                if "SSL" in str(e):
-                    raise ConnectionFailed("TLS_FAILED", "The TLS handshake with the MongoDB server failed.",
-                                           "Upload the server's CA certificate (AWS DocumentDB: global-bundle.pem). "
-                                           "For certificate sign-in, the server must also trust your certificate.") from e
+                if failed := self._tls_error(str(e)):
+                    raise failed from e
                 raise ConnectionFailed("NETWORK_UNREACHABLE", "Could not reach the MongoDB server.",
                                        self._reach_hint("refused" in str(e).lower())) from e
             except ConfigurationError as e:
@@ -299,6 +356,28 @@ class MongoAdapter(DatabaseAdapter):
                 raise self._auth_error(e) from e
             finally:
                 client.close()
+
+    def _tls_error(self, said: str) -> ConnectionFailed | None:
+        if not self._encrypted:
+            if re.search("connection (closed|reset)", said, re.I) and self._offers_tls():
+                return ConnectionFailed("TLS_FAILED", "This server only accepts encrypted connections.", ONLY_TLS_HINT)
+            return None
+        if "Hostname mismatch" in said or "IP address mismatch" in said:
+            return ConnectionFailed("TLS_FAILED", "The certificate of the MongoDB server is for another host name.",
+                                    "As host, enter the name that the certificate is for.")
+        if "CERTIFICATE_VERIFY_FAILED" in said:
+            return ConnectionFailed("TLS_FAILED", "The certificate of the MongoDB server could not be checked, so the app did not connect.",
+                                    "Under Security options, paste the server's CA certificate (AWS DocumentDB: global-bundle.pem). "
+                                    "If the server signed its own certificate, paste that one.")
+        if self._offers_tls() is False:
+            return ConnectionFailed("TLS_FAILED", "This MongoDB server does not offer an encrypted connection.",
+                                    "Signing in with a certificate needs one. Turn on TLS at the server, or sign in with a password."
+                                    if self.cfg.x509 else NO_TLS_HINT)
+        if "SSL" in said:
+            return ConnectionFailed("TLS_FAILED", "The TLS handshake with the MongoDB server failed.",
+                                    "If the server asks for a client certificate, add one that it trusts under Security options. "
+                                    "Also check that the server's TLS version is 1.2 or newer.")
+        return None
 
     def _reach_hint(self, refused: bool) -> str:
         c = self.cfg
@@ -336,22 +415,25 @@ class MongoAdapter(DatabaseAdapter):
 
     def test(self) -> TestResult:
         steps = {s.id: s for s in [Step("dns", "Resolve host"), Step("net", "Reach the server"),
-                                   Step("auth", "Sign in"), Step("perm", "Check read-only access"),
+                                   Step("tls", "Secure connection (TLS)"), Step("auth", "Sign in"), Step("perm", "Check read-only access"),
                                    Step("catalog", "List collections")]}
         result = TestResult(ok=False, steps=list(steps.values()))
         t_start = time.perf_counter()
         try:
             c = self.cfg
             self._uri()  # host check before any DNS/TCP probe
-            if c.mode == "fields" and not c.srv:
-                resolve_and_reach(c.host, int(c.port or 27017), c.timeout, steps, "MongoDB")
+            hosts = self._hosts()
+            by_name = c.mode != "uri" or not c.uri or (c.uri.lower().startswith("mongodb://") and "%2f" not in hosts[0][0].lower())
+            if len(hosts) == 1 and by_name and not self._srv:
+                resolve_and_reach(*hosts[0], c.timeout, steps, "MongoDB")
             else:
                 steps["dns"].state = steps["net"].state = "passed"
-                steps["dns"].detail = "Resolved through the driver (SRV)"
+                steps["dns"].detail = "Resolved through the driver (SRV)" if self._srv else f"{len(hosts)} servers" if len(hosts) > 1 else None
             with self._client() as client:
                 with timed(steps["auth"]):
                     try:
                         info = client.server_info()
+                        tls_step(steps["tls"], self._encrypted)
                         whole = not self.default_schema()  # no name: every database that this login may read
                         db = client.admin if whole else client[self._db_name(client)]
                         db.command("ping")
@@ -395,6 +477,8 @@ class MongoAdapter(DatabaseAdapter):
             elif e.code == "BAD_URI":
                 steps["dns"].state = steps["net"].state = "skipped"
                 steps["dns"].detail = None
+            elif e.code == "TLS_FAILED":  # it was reached
+                steps["net"].state, steps["tls"].state = "passed", "failed"
             result.error = {"code": e.code, "message": e.message, "hint": e.hint}
         except PyMongoError as e:
             result.error = {"code": "MONGO_ERROR", "message": str(e).split(",")[0], "hint": None}

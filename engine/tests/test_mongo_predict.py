@@ -3,6 +3,7 @@ Needs MONGO_TEST_URL, a throwaway MongoDB. Makes the databases dmp_shop, dmp_crm
 import datetime
 import json
 import uuid
+from urllib.parse import urlparse
 
 import pymongo
 import pytest
@@ -58,7 +59,7 @@ def place():
         shop.listed.insert_many([{"log": [{"at": d["at"]}]} for d in SHAPES["real"]])
         c.dmp_crm.visits.insert_many([{"at": d["at"], "shop": "x"} for d in SHAPES["real"]])
         c.dmp_hr.pay.insert_one({"salary": 9})
-        base = URLS["mongodb"].split("?")[0].rstrip("/").removesuffix("/admin")
+        base = urlparse(URLS["mongodb"])._replace(path="", query="").geturl()
         made = []
 
         def source(database, tables):

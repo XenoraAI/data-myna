@@ -911,6 +911,14 @@ test("the settings of a database start with its connection", async () => {
       expect(more!.x).toBe(button!.x);
     }
   }
+  // Of a saved connection string the page does not know the password, so Fields does not say that there is one.
+  await expect(main.getByText("Leave blank to keep the saved one.")).toBeVisible();
+  await open({ connector: "mongodb", connection: { mode: "uri", hasPassword: true, uriDisplay: "db.example.com/shop" } });
+  await expect(main.getByText("Saved: db.example.com/shop. Leave blank to keep it.")).toBeVisible();
+  await main.getByRole("radio", { name: "Fields" }).click();
+  await expect(main.getByLabel("Password", { exact: true })).toHaveAttribute("placeholder", "");
+  await expect(main.getByText("Leave blank to keep the saved one.")).toHaveCount(0);
+  await open({ connector: "mongodb", connection });
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await shot("93-dark-connection-first");
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
@@ -1576,6 +1584,21 @@ test("MongoDB without a database name", async () => {
   await page.getByRole("button", { name: "MongoDB" }).click();
   await expect(page.getByText("Leave blank for every database that this user may read.")).toBeVisible();
   await shot("78-mongodb-fields");
+  // A server without TLS, with the options as they are: the same steps as with a connection string.
+  const server = new URL(process.env.MONGO_WALK_ALL!), status = page.getByRole("main").getByRole("status");
+  await page.getByLabel("Port").fill(server.port);
+  await page.getByLabel("User name").fill(decodeURIComponent(server.username));
+  await page.getByLabel("Password", { exact: true }).fill(decodeURIComponent(server.password));
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(status.getByRole("listitem")).toHaveText([/^Resolve host/, /^Reach the server$/, /^Secure connection \(TLS\), TLS is off/, /^Sign in$/, /^Check read-only access/, /^List collections, \d+ databases/]);
+  await shot("134-mongodb-fields-test");
+  await page.getByRole("button", { name: "Security options" }).click();
+  await page.getByLabel("Encrypted connection (TLS)").selectOption({ label: "Always" });
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(status).toContainText("This MongoDB server does not offer an encrypted connection.");
+  await shot("135-mongodb-no-tls");
+  await dark("135-mongodb-no-tls-dark");
+  await page.getByLabel("Encrypted connection (TLS)").selectOption({ label: "Use it if the server offers it" }); // it counts for a string too
   await page.getByRole("radio", { name: "Connection string" }).click();
   await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.MONGO_WALK_ALL!);
   await page.getByRole("button", { name: "Connect", exact: true }).click();

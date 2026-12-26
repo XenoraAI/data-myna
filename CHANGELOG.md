@@ -46,6 +46,10 @@ Versions follow [semver](https://semver.org).
 - Under an answer, "Used" names the schemas that its queries really read. If there is no answer and only some schemas were searched, "Ask all schemas" asks again with all.
 - Tables and context suggests links between columns of different schemas that look like the same thing, such as `customer_id`. Nothing is linked until you say so. "Not described" shows only the tables that still need a description.
 - Counts no longer look like money: "Total tenants" is 2, not $2. Only a column that is clearly an amount gets the currency, in figures, tables and charts.
+- MongoDB: a server without encryption (TLS) now also connects with Fields. "Use it if the server offers it" does what it says: it asks the server first, and goes without only if the server has none. A certificate that cannot be checked is an error, never an unencrypted connection. "Always" now also counts for a connection string.
+- A CA certificate that you paste is now checked with "Use it if the server offers it" too, for every kind of database. Before, that option did not look at it.
+- The connection test of MongoDB says whether the connection is encrypted. When encryption is the problem, the app says which option to change, for every kind of database.
+- Fields no longer says that a password is saved when only a connection string is.
 
 ## 1.2.0, not released yet
 

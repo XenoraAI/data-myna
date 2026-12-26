@@ -3,6 +3,7 @@ the AI. Whole questions on throwaway servers: PG_TEST_URL, MSSQL_TEST_URL and MO
 import json
 import uuid
 from urllib.parse import unquote, urlsplit
+from urllib.parse import urlparse
 
 import psycopg
 import pymongo
@@ -299,7 +300,7 @@ def test_sql_server(api, ai):
 def test_mongodb_databases(api, ai):
     if not URLS["mongodb"]:
         pytest.skip("address not set")
-    base = URLS["mongodb"].split("?")[0].rstrip("/").removesuffix("/admin")
+    base = urlparse(URLS["mongodb"])._replace(path="", query="").geturl()
     with pymongo.MongoClient(URLS["mongodb"]) as c:
         try:
             c.dmq_shop.orders.insert_many([{"amount": 10}, {"amount": 25}])

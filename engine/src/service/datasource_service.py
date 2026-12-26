@@ -48,6 +48,8 @@ class DatasourceService:
         cfg = ConnectionConfig.model_validate(raw or {})
         if row:
             cfg = with_saved_secrets(row, connector, cfg)
+        if cfg.mode == "uri" and not cfg.uri.strip():  # the adapters would use what is left in Fields
+            raise ConnectorError("MISSING_URI", "Enter the connection string.", "Or choose Fields, and enter the host and the user name.")
         return self.queries.get_connection(connector, cfg)
 
     def typed(self, tenant_id: str, connector: str, raw: dict | None, ds_id: str | None = None) -> DatabaseAdapter:

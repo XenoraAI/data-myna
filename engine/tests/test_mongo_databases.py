@@ -3,6 +3,7 @@ The tests with a server need MONGO_TEST_URL, a throwaway MongoDB. They make the 
 import json
 import secrets
 import uuid
+from urllib.parse import urlparse
 
 import pymongo
 import pytest
@@ -272,7 +273,7 @@ def test_collections_that_somebody_made_in_admin_are_there_too(api, server):
     with pymongo.MongoClient(URLS["mongodb"]) as c:
         c.admin.dmn_notes.insert_one({"v": 1})
         try:
-            root = {"mode": "uri", "uri": URLS["mongodb"].split("?")[0].rstrip("/").removesuffix("/admin") + "/admin", "sslMode": "disable"}
+            root = {"mode": "uri", "uri": urlparse(URLS["mongodb"])._replace(path="", query="").geturl() + "/admin", "sslMode": "disable"}
             found = look(api, root)[1]
             assert "admin.dmn_notes" in found and "dmn_shop.orders" in found and not any(t.startswith("admin.system.") for t in found)
         finally:
@@ -293,7 +294,7 @@ def saved_before(at, tables: str):
 def test_a_saved_source_with_admin_gets_every_database_and_keeps_its_selection(api, server, how):
     with pymongo.MongoClient(URLS["mongodb"]) as c:
         c.admin.dmn_notes.insert_one({"v": 1})
-        uri = {"mode": "uri", "uri": URLS["mongodb"].split("?")[0].rstrip("/").removesuffix("/admin") + "/admin", "sslMode": "disable"}
+        uri = {"mode": "uri", "uri": urlparse(URLS["mongodb"])._replace(path="", query="").geturl() + "/admin", "sslMode": "disable"}
         r = api.post("/datasources", json={"name": f"Old {how}", "connector": "mongodb", "connection": uri, "tables": []})
         at = f"/datasources/{r.json()['id']}"
         try:

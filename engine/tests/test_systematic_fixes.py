@@ -145,7 +145,7 @@ def test_one_unreadable_collection_does_not_hide_the_others(monkeypatch):
 
     class Db(dict):
         name = "shop"
-        list_collection_names = staticmethod(lambda: ["orders", "secret"])
+        list_collection_names = staticmethod(lambda **_: ["orders", "secret"])
         __missing__ = lambda self, k: Coll(k)  # noqa: E731
 
     class Client(dict):
