@@ -1,7 +1,7 @@
 import { Download, TriangleAlert } from "lucide-react";
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { CHART_LABEL, chartTitle, latestChange, measuresOf, pickCharts, type ChartType, type DrillTarget } from "@/lib/nlsql/chart";
-import { cutNote, toCsv } from "@/lib/nlsql/format";
+import { cutNote, toCsv, withForecast } from "@/lib/nlsql/format";
 import type { Cell, Forecast } from "@/lib/nlsql/types";
 import { Button, Segmented, Select } from "@/ui/primitives";
 import { DataTable } from "./data-table";
@@ -21,16 +21,19 @@ export function saveCsv(columns: string[], rows: Cell[][], name = "result", cut 
 }
 
 /** A result as a table or as any chart that fits its shape. */
-export function ChartView({ columns, rows, truncated, question = "", hint, currency, forecasts, onAsk, table = true }: {
+export function ChartView({ columns, rows: found, truncated, question = "", hint, currency, forecasts, onAsk, table = true }: {
   columns: string[]; rows: Cell[][]; truncated?: boolean; question?: string; hint?: string | null; currency?: string; forecasts?: Forecast[];
   onAsk?: (q: string) => void; /** The editor shows its own table. */ table?: boolean;
 }) {
-  const charts = useMemo(() => pickCharts(columns, rows, question, hint), [columns, rows, question, hint]);
+  const charts = useMemo(() => pickCharts(columns, found, question, hint), [columns, found, question, hint]);
   const [picked, setPicked] = useState<"table" | ChartType>(charts[0] ?? "table");
   const view = picked === "table" || charts.includes(picked) ? picked : charts[0] ?? "table";
-  const measures = useMemo(() => measuresOf(columns, rows, question), [columns, rows, question]);
+  const measures = useMemo(() => measuresOf(columns, found, question), [columns, found, question]);
   const [measure, setMeasure] = useState<number>();
   const shown = measure ?? measures.initial;
+  const forecast = forecasts?.find((f) => f.column === columns[shown]);
+  // Next to a forecast: every month up to it, without the one that is still running.
+  const rows = useMemo(() => (forecast?.history && (view === "line" || view === "area") ? forecast.history.map((h): Cell[] => [h.period, h.value]) : found), [forecast, view, found]);
   const head = useMemo(() => (view === "table" ? null : chartTitle(view, columns, rows, shown, currency)), [view, columns, rows, shown, currency]);
   const note = truncated && cutNote(rows.length);
   // The last rows of a cut-off result are not the latest period.
@@ -53,7 +56,7 @@ export function ChartView({ columns, rows, truncated, question = "", hint, curre
         )}
         <div className="ml-auto flex gap-1">
           {view !== "table" && <Button variant="ghost" small icon={Download} onClick={() => png.current && save(png.current(), "chart.png")}>PNG</Button>}
-          {table && <Button variant="ghost" small icon={Download} onClick={() => saveCsv(columns, rows, question, truncated)}>CSV</Button>}
+          {table && <Button variant="ghost" small icon={Download} onClick={() => forecast?.history ? saveCsv(...withForecast(columns, forecast), question) : saveCsv(columns, found, question, truncated)}>CSV</Button>}
         </div>
       </div>
       {note && <p className="flex gap-2.5 rounded-lg bg-warn-soft px-3 py-2"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />{note} Ask for a summary or add a filter to cover all of them.</p>}
@@ -67,8 +70,7 @@ export function ChartView({ columns, rows, truncated, question = "", hint, curre
             )}
           </figcaption>
           <Suspense fallback={<div className="h-[300px]" />}>
-            <EChart type={view} columns={columns} rows={rows} currency={currency} title={head!.title} subtitle={[head!.subtitle, note].filter(Boolean).join(". ")} measure={shown} onDrill={onAsk && drill} onReady={onReady}
-              forecast={forecasts?.find((f) => f.column === columns[shown])} />
+            <EChart type={view} columns={columns} rows={rows} currency={currency} title={head!.title} subtitle={[head!.subtitle, note].filter(Boolean).join(". ")} measure={shown} onDrill={onAsk && drill} onReady={onReady} forecast={forecast} />
           </Suspense>
           {onAsk && <p className="mt-2 text-xs text-faint">Click a mark to break it down.</p>}
         </figure>

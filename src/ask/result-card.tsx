@@ -9,6 +9,7 @@ import { nounOf } from "@/sources/table-picker";
 import { TerminalButton } from "@/ui/terminal-button";
 import { ChooseModel, ConfirmMatch, HowAnswered } from "./across";
 import { ChartView, title } from "./chart-view";
+import { ForecastBox } from "./forecast-box";
 import { breakSql, CopyButton, SqlDetails } from "./sql";
 import { Steps } from "./steps";
 import { AfterVote, Thumbs } from "./vote";
@@ -99,14 +100,15 @@ export function ResultCard({ r, question, source, several, chat, id, vote, onVot
   const n = (r.rowCount ?? rows.length).toLocaleString();
   return (
     <div className="space-y-5">
-      {r.escalated && <p className="text-sm text-muted">{r.escalated.reason}, so it was investigated instead.</p>}
+      {r.escalated && <p className="text-sm text-muted">{r.escalated.reason.endsWith(".") ? r.escalated.reason : `${r.escalated.reason}, so it was investigated instead.`}</p>}
       {!!r.warnings?.length && (
         <ul className="selectable max-w-[680px] space-y-1 rounded-lg bg-warn-soft px-3 py-2.5">{r.warnings.map((w) => <li key={w} className="flex gap-2.5"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />{w}</li>)}</ul>
       )}
       {r.answer ? <Answer text={r.answer} /> : r.explanation && <p className="selectable text-base">{r.explanation}</p>}
       {!!columns.length && (figures ? <Figures columns={columns} row={rows[0]} currency={currency} />
         : !rows.length ? <p className="text-muted">The query ran and found no rows.</p>
-          : <ChartView columns={columns} rows={rows} truncated={r.truncated} question={question} hint={r.chart} currency={currency} forecasts={r.forecasts} onAsk={can ? onAsk : undefined} />)}
+          : <ChartView columns={columns} rows={rows} truncated={r.truncated} question={question} hint={r.chart} currency={currency} forecasts={r.forecasts?.filter((f) => !f.sql || f.sql === r.sql)} onAsk={can ? onAsk : undefined} />)}
+      {r.forecasts?.map((f) => <ForecastBox key={f.measure + f.sql} f={f} currency={currency} />)}
       {!!r.assumptions?.length && (
         <div className="selectable max-w-[680px] text-sm text-muted">
           <p className="font-medium text-ink">Assumed</p>

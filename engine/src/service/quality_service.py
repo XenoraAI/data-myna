@@ -13,6 +13,7 @@ from llm import consent
 from repository import db, quality_repo
 from security import sql_guard
 from semantic import catalog
+from service.agent_service import needs_forecast
 from service.sql_query_service import SqlQueryService, checked, fits, limits, run_capped, verified_of
 
 SHOWN = 100  # rows of each result that are kept to look at
@@ -165,6 +166,8 @@ class QualityService:
         def said(status: str, message: str = "", expected=None, actual=None) -> dict:
             return {"status": status, "message": message, "expected": expected, "actual": actual}
 
+        if needs_forecast(saved["question"]):  # the saved query holds only the past months
+            return said("skipped", "This asks for a prediction, and a prediction changes with every month, so there is nothing to compare.")
         shown = verified_of(ctx.catalog)
         max_rows, timeout_ms = limits(ds)
         try:

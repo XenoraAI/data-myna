@@ -51,10 +51,12 @@ TOOLS = [
     _fn("forecast", "Forecast a monthly series with a statistical model (code does the maths). Use it for ANY "
         "prediction: next month, upcoming months, projected demand or revenue. `sql` must return exactly two "
         "columns, the month as a 'YYYY-MM' string AS period and one numeric measure, one row per month. "
-        "Returns forecast points with an 80% range, the method and a backtest error.",
-        {"sql": _S, "horizon": {"type": "integer", "description": "Months ahead, 1-12"},
+        "Returns forecast points with an 80% range, the method, its usual error on past months and a grade.",
+        {"sql": _S, "horizon": {"type": "integer", "description": "How many months to forecast after the last complete one, 1-24"},
+         "kind": {**_S, "enum": ["total", "average", "percent"], "description": "total: sums and counts, a month without rows is 0. "
+                  "average: averages, prices, ratings, stock levels. percent: rates from 0 to 100"},
          "measure": {**_S, "description": "What is forecast, e.g. 'orders' or 'net revenue'"}},
-        ["sql", "horizon", "measure"]),
+        ["sql", "horizon", "measure", "kind"]),
     _fn("final_answer", "Finish. Answer from query results only. `sql` must be a query you already ran whose rows "
         "best support the answer (it is shown to the user as a table/chart).",
         {"answer": {**_S, "description": "Headline, 2-4 '- ' lines, optional 'Note: ', last line 'Next: a | b'"},
@@ -68,8 +70,10 @@ TOOLS = [
 # Prediction questions need the forecast tool, which only Investigate has. "pred\w*" also catches typos.
 # Strong: clearly about a future period. Weak: "predicted"/"projected" also name stored or past figures,
 # so a past or plan word vetoes them. ponytail: keyword router; a small classifier if it misroutes.
-_FORECAST_STRONG = re.compile(r"\b(forecast\w*|upcoming|coming (months?|quarters?|weeks?)|"
-                              r"next (\d+ |few |two |three |six )?(months?|quarters?|year|weeks?))\b", re.I)
+_FORECAST_STRONG = re.compile(r"\b(forecast\w*|upcoming|coming (months?|quarters?|weeks?|years?)|"
+                              r"next (\d+ |few |two |three |six |twelve )?(months?|quarters?|years?|weeks?|days)|"
+                              r"how (much|many)\b.*\bwill\b|"
+                              r"will\b.*\b(be|sell|earn|make|reach|grow|rise|increase|fall|drop|decrease|decline|leave|churn))\b", re.I)
 _FORECAST_WEAK = re.compile(r"\b(pred\w*|projected|projection)\b", re.I)
 _PAST = re.compile(r"\b(last|previous|past|ago|actual\w*|accuracy|plan|target|budget)\b", re.I)
 
@@ -78,6 +82,45 @@ def needs_forecast(question: str) -> bool:
     if _FORECAST_STRONG.search(question):
         return True
     return bool(_FORECAST_WEAK.search(question)) and not _PAST.search(question)
+
+
+def escalated(result: dict) -> dict:
+    """Says why a question in Quick took several steps."""
+    if not result.get("escalated"):  # set when it was answered in Quick after all: the model has no tools
+        result["escalated"] = {"reason": "This asks for a prediction, so it was forecast from the past months." if result.get("forecasts")
+                               else "This asks about the future, so it was looked into in several steps."}
+    return result
+
+
+_NUMBER = re.compile(r"(?<![\w.,-])(\d(?:[\d,]*\d)?(?:\.\d+)?)\s?(k|thousand|m|mn|million|bn|billion|l|lakhs?|cr|crores?)?(?![\w%-]|[.,]\d| ?%| percent)", re.I)
+_TIMES = {"k": 1e3, "t": 1e3, "m": 1e6, "b": 1e9, "l": 1e5, "c": 1e7}
+
+
+def not_found(answer: str, forecasts: list[dict], ran: dict[str, dict]) -> list[str]:
+    """The figures of an answer about a forecast that neither the forecast nor a query returned. Small numbers, years and
+    percentages are left alone: they count things, or were worked out from the others."""
+    known = {abs(float(v)) for r in ran.values() for row in r["rows"] for v in row if isinstance(v, (int, float)) or (isinstance(v, str) and re.fullmatch(r"-?\d+(\.\d+)?", v))}
+    for f in forecasts:
+        known |= {abs(h["value"]) for h in f["history"]}
+        past = [h["value"] for h in f["history"]]
+        for k in ("value", "lo", "hi"):
+            points = [p[k] for p in f["forecast"]]
+            known |= {abs(sum(points[i:j])) for i in range(len(points)) for j in range(i + 1, len(points) + 1)}
+        points = [p["value"] for p in f["forecast"]]
+        known |= {sum(points) / len(points), *(abs(p - v) for p in points for v in (past[-1], *past[-12:]))}
+        known |= {sum(past[-n:]) / d for n in (3, 6, 12) for d in (1, n)}
+    out = []
+    for m in _NUMBER.finditer(answer):
+        digits, unit = m[1].replace(",", ""), (m[2] or "").lower()
+        n = float(digits) * _TIMES.get(unit[:1], 1)
+        if n <= 100 or (not unit and "," not in m[1] and 1900 <= n <= 2100):
+            continue
+        # Rounded as far as it is written: 1.2M covers 1.15M to 1.25M, 12,000 covers 11,500 to 12,500
+        last = 10 ** -len(digits.partition(".")[2]) if "." in digits else 10 ** (len(digits) - len(digits.rstrip("0")))
+        room = max(last * _TIMES.get(unit[:1], 1) / 2, n * 0.01) * 1.01
+        if not any(abs(n - k) <= room for k in known):
+            out.append(m[0].strip())
+    return list(dict.fromkeys(out))
 
 
 def _clip(rows: list[list]) -> list[list]:
@@ -102,9 +145,7 @@ class AgentService:
         if mode == "agent":
             return self.investigate(tenant_id, ds_id, question, history, user)
         if mode == "auto" and needs_forecast(question):
-            out = self.investigate(tenant_id, ds_id, question, history, user)
-            out["escalated"] = {"reason": "This asks for a prediction, which needs the forecast tool"}
-            return out
+            return escalated(self.investigate(tenant_id, ds_id, question, history, user))
         return self.queries.query(tenant_id, ds_id, question, history, user=user)
 
     def investigate(self, tenant_id: str, ds_id: str, question: str, history: list[dict] | None = None,
@@ -148,7 +189,7 @@ class AgentService:
         messages = [{"role": "system", "content": AGENT_SYSTEM.format(
             dialect=adapter.dialect_name, today=datetime.date.today().isoformat(),
             periods=date_ranges(datetime.date.today()), period_hint=PERIOD_HINT.get(adapter.dialect_name, "the month as 'YYYY-MM'"),
-            instructions=ds.instructions, glossary=ctx.glossary_text or "(none)",
+            this_month=f"{datetime.date.today():%Y-%m}", instructions=ds.instructions, glossary=ctx.glossary_text or "(none)",
             schema=ctx.schema_text)}]
         for v in catalog.relevant_verified(ctx.catalog, question):
             messages += [{"role": "user", "content": v["question"]}, {"role": "assistant", "content": f"SQL used: {v['sql']}"}]
@@ -161,6 +202,8 @@ class AgentService:
         ran: dict[str, dict] = {}  # SQL text -> result, so final_answer reuses rows instead of re-querying
         notes: dict[str, list[str]] = {}  # SQL -> what to tell the person about covered values
         forecasts: list[dict] = []
+        why_not = ""  # why the last forecast could not be made
+        asked_again: set[str] = set()  # what final_answer was sent back for: once each
         final = None
         last_ok: list[str] = []  # SQL of successful queries, newest last (fallback answer at the step limit)
 
@@ -176,7 +219,7 @@ class AgentService:
                     **({"note": CUT.format(n=max_rows)} if res["truncated"] else
                        {"note": f"only the first {AGENT_TOOL_ROWS} rows shown"} if res["rowCount"] > AGENT_TOOL_ROWS else {})}
 
-        for _turn in range(AGENT_MAX_STEPS + 2):  # +2: room for the nudges below
+        for _turn in range(AGENT_MAX_STEPS + 4):  # +4: room for the nudges below
             assistant, calls = self.llm.chat_tools(tenant_id, messages, TOOLS, llm_config_id=llm_config_id(ds.settings))
             messages.append(assistant)
             if not calls:
@@ -206,15 +249,22 @@ class AgentService:
                             raise ForecastError(CUT.format(n=max_rows))
                         if len(full["columns"]) != 2:
                             raise ForecastError(f"sql must return 2 columns (period, value), got {full['columns']}")
+                        kind = args.get("kind") or "total"
+                        if kind == "total" and _AVERAGES.search(full["sql"]):
+                            kind = "average"  # 12 monthly averages are no yearly average, and a month without rows has none
                         fc = forecast([r[0] for r in full["rows"]], [_num(r[1]) for r in full["rows"]],
-                                      int(args["horizon"]), _last_complete_month())
-                        out = {"measure": args["measure"], "column": full["columns"][1], "sql": full["sql"], **fc}
-                        forecasts.append(out)
+                                      int(args["horizon"]), _last_complete_month(), kind)
+                        if (now := f"{datetime.date.today():%Y-%m}") in [p["period"] for p in fc["forecast"]] and not any(now in n for n in fc["notes"]):
+                            fc["notes"].append(f"{now} is the month that is still running")
+                        made = {"measure": args["measure"], "column": full["columns"][1], "sql": full["sql"], "kind": kind, **fc}
+                        forecasts[:] = [f for f in forecasts if (f["sql"], f["measure"]) != (made["sql"], made["measure"])] + [made]
+                        why_not = ""
+                        out = {**{k: v for k, v in made.items() if k != "sql"}, "history": fc["history"][-36:]}
                         f0, f1 = fc["forecast"][0], fc["forecast"][-1]
                         step.update(sql=full["sql"], row_count=fc["history_months"], summary=(
                             f"{args['measure']}, {len(fc['forecast'])} months: {f0['period']} ≈ {f0['value']:,.0f}"
                             + (f" … {f1['period']} ≈ {f1['value']:,.0f}" if f1 is not f0 else "")
-                            + (f"; backtest error {fc['backtest_mape_pct']}%" if fc["backtest_mape_pct"] is not None else "")))
+                            + f"; usual error on past months {fc['backtest_mape_pct']}%"))
                     elif name == "ask_user":
                         final = {"status": "clarification_needed", "clarification": args["question"]}
                         out = "ok"
@@ -226,8 +276,20 @@ class AgentService:
                             if hit["truncated"]:  # the answer was written without knowing this
                                 raise ValueError(CUT.format(n=max_rows) + " Then call final_answer again.")
                         answer, ups = split_follow_ups(args["answer"])
+                        assumed = list(args.get("assumptions") or [])
+                        if needs_forecast(question) and not forecasts:
+                            if not why_not and "forecast" not in asked_again:
+                                asked_again.add("forecast")
+                                raise ValueError("No forecast was calculated. If the question asks for future numbers that are not stored in the data, "
+                                                 "call forecast. If they are stored, or it cannot be predicted, call final_answer again.")
+                            assumed.append(f"No forecast was calculated{': ' + why_not if why_not else ''}.")
+                        if forecasts and (odd := not_found(answer, forecasts, ran)):
+                            if "figures" not in asked_again:
+                                asked_again.add("figures")
+                                raise ValueError(f"These figures are in no result: {', '.join(odd)}. Correct them or leave them out, then call final_answer again.")
+                            result["warnings"] = [f"The text names figures that were not calculated: {', '.join(odd)}. Go by the forecast below."]
                         final = {"status": "ok", "answer": answer, "followUps": ups,
-                                 "assumptions": [*(args.get("assumptions") or []), *notes[hit["sql"]]], "chart": args.get("chart"), **hit}
+                                 "assumptions": [*assumed, *notes[hit["sql"]]], "chart": args.get("chart"), **hit}
                         out = "ok"
                     else:
                         raise ValueError(f"Unknown tool {name}")
@@ -237,7 +299,9 @@ class AgentService:
                     if provider_error(e):
                         raise
                     own = type(e) in (ValueError, KeyError)  # raised above, about the call itself
-                    step["error"] = str(e) if own else told(e, ctx, args.get("sql"))
+                    step["error"] = str(e) if own or type(e).__name__ == "ForecastError" else told(e, ctx, args.get("sql"))
+                    if name == "forecast":
+                        why_not = step["error"].rstrip(".")
                     out = {"error": f"{type(e).__name__}: {step['error']}"}
                 if name not in ("final_answer", "ask_user"):
                     result["steps"].append(step)
@@ -251,26 +315,28 @@ class AgentService:
 
         if final:
             result.update(final)
-            if forecasts and final["status"] == "ok":
-                result["forecasts"] = [{k: f[k] for k in ("measure", "column", "method", "forecast", "range",
-                                                          "backtest_mape_pct", "method_scores", "notes")} for f in forecasts]
         elif last_ok:  # step limit hit: answer from the last query that worked rather than nothing
-            hit = ran[last_ok[-1]]
+            hit = ran[forecasts[-1]["sql"] if forecasts else last_ok[-1]]
             result.update(status="ok", **hit, assumptions=[
                 f"Stopped at the {AGENT_MAX_STEPS}-step limit; this answer uses the last query that ran.", *notes[last_ok[-1]]])
             try:
-                result["answer"], result["followUps"] = self.queries.generator.summarize(tenant_id, question, hit,
-                                                                                         llm_config_id(ds.settings), ds.currency)
+                if not forecasts:  # a summary would tell only of the past
+                    result["answer"], result["followUps"] = self.queries.generator.summarize(tenant_id, question, hit,
+                                                                                             llm_config_id(ds.settings), ds.currency)
             except Exception as e:  # the summary is a nicety
                 logger.warning("fallback summary failed: %s", e)
         elif not result["steps"]:  # the model never used a tool (a small local model, say): quick mode
             logger.warning("investigate: no tool calls for %s; answering in quick mode", ds_id)
             quick = self.queries.query(tenant_id, ds_id, question, history, user=user, send_to=send_to)
-            quick["escalated"] = {"reason": "This AI model cannot use tools, so this was answered in quick mode"}
+            quick["escalated"] = {"reason": "This AI model cannot use tools, so this was answered in quick mode."}
+            if needs_forecast(question):
+                quick["warnings"] = ["No forecast was calculated: this AI model cannot use tools. Choose another model for predictions."]
             yield {"type": "result", "result": quick}
             return
         else:
             result["error"] = f"No answer within {AGENT_MAX_STEPS} steps"
+        if forecasts and result["status"] == "ok":
+            result["forecasts"] = forecasts
         result["attempts"] = [{"attempt": 1}]  # failed queries live in steps
         result["elapsedMs"] = round((time.perf_counter() - t0) * 1000)
         if last_ok:
@@ -320,6 +386,9 @@ class AgentService:
                     continue
                 out.append((f"{key}.{c}", [str(r[0]) for r in rows]))
         return out
+
+
+_AVERAGES = re.compile(r"\b(avg|mean|median|percentile_\w+)\s*\(|\$(avg|median|percentile)\b", re.I)
 
 
 def _num(v):

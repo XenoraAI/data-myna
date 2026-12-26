@@ -29,6 +29,11 @@ Versions follow [semver](https://semver.org).
 - MongoDB: a connection string that ends in `/admin` only says where to sign in, so the data source has every database that the user may read. A saved one gets them when you press Refresh or save its connection, and keeps its selection. To use only the database `admin`, choose it with "Choose from the server".
 - MongoDB: with more than 60 collections, the app first reads only their names, and the fields when you select or open a collection.
 - MongoDB: when signing in fails, the app says in plain words what to check: a wrong user or password, special characters in a connection string, the sign-in database, or the IP access list of Atlas.
+- Predictions: the likely range now holds as often as it says, about 8 of 10 times. Before, it was too narrow. It comes from how far off the same method was on your past months.
+- Predictions: one unusual month, months without data, or data that ended a while ago no longer spoil a forecast. "The same months of last year" and "a typical month" are now among the methods that are compared.
+- Predictions: averages are not added up, percentages stay within 0 to 100, losses can be forecast too, and you can ask up to 24 months ahead.
+- Predictions: below the chart you see each month with its estimate and range, the method, the months it rests on, and how far off it usually was. A poor forecast is called poor. The CSV file has the forecast too.
+- Predictions: the chart no longer shows the month that is still running twice. If the text names a figure that was not calculated, or no forecast could be made, the answer says so.
 - Counts no longer look like money: "Total tenants" is 2, not $2. Only a column that is clearly an amount gets the currency, in figures, tables and charts.
 
 ## 1.2.0, not released yet

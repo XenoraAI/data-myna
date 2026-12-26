@@ -1,4 +1,4 @@
-import type { Cell } from "./types.ts";
+import type { Cell, Forecast } from "./types.ts";
 
 // What a column of numbers holds, from the words of its name. Only a clear amount gets a currency: "total_tenants" is a count.
 const set = (words: string) => new Set(words.split(" "));
@@ -157,6 +157,13 @@ export function dotClass(v: Cell): string {
 export const cutNote = (rows: number) => `Only the first ${rows.toLocaleString("en-US")} rows are shown.`;
 
 /** cut: the rows are not all of the result, which the last line of the file says. */
+/** The months of a forecast below those it was made from, each marked as what it is. */
+export function withForecast(columns: string[], f: Forecast): [string[], Cell[][]] {
+  return [[...columns, "likely_low", "likely_high", "kind"], [
+    ...f.history!.map((h): Cell[] => [h.period, h.value, null, null, "past"]),
+    ...f.forecast.map((p): Cell[] => [p.period, p.value, p.lo, p.hi, "forecast"])]];
+}
+
 export function toCsv(columns: string[], rows: Cell[][], cut = false): string {
   const esc = (v: Cell) => {
     let s = v === null ? "" : String(v);

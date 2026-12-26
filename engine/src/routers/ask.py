@@ -9,7 +9,7 @@ from routers.app import TENANT, agent, cross, queries
 from routers.errors import run, stream
 from domain.errors import ConnectorError
 from repository import match_repo
-from service.agent_service import needs_forecast
+from service.agent_service import escalated, needs_forecast
 
 router = APIRouter(tags=["ask"])
 
@@ -51,7 +51,7 @@ def ask(ds_id: str, b: AskBody):
         elif needs_forecast(b.question) and queries.get_database(TENANT, ds_id).connector != "mongodb":
             for ev in agent.investigate_stream(TENANT, ds_id, b.question, history, send_to=send_to):
                 if ev["type"] == "result":
-                    ev["result"].setdefault("escalated", {"reason": "This asks for a prediction, which needs the forecast tool"})
+                    escalated(ev["result"])
                 yield ev
         else:
             yield {"type": "result", "result": queries.query(TENANT, ds_id, b.question, history, send_to=send_to)}

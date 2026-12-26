@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildOption, chartTitle, latestChange, measuresOf, pickCharts, totalsOf } from '../src/lib/nlsql/chart.ts';
-import { columnKind, columnKinds, formatCell, toCsv } from '../src/lib/nlsql/format.ts';
+import { columnKind, columnKinds, formatCell, toCsv, withForecast } from '../src/lib/nlsql/format.ts';
 
 // Newest month first must still draw left to right in time.
 const cols = ['month', 'revenue'];
@@ -62,3 +62,7 @@ assert.equal(formatCell(1500000.5, 'money', 'INR'), '₹15,00,000.50');
 // A cut result says so in the file too.
 assert.equal(toCsv(['a'], [[1], [2]], true).split('\n').at(-1), '"Only the first 2 rows are included. There are more."');
 assert.equal(toCsv(['a'], [[1], [2]]), 'a\n1\n2');
+
+// A forecast in the file: marked as one, with its range.
+const forecast = { measure: 'orders', column: 'orders', method: 'x', range: '', backtest_mape_pct: 5, notes: [], history: [{ period: '2026-01', value: 10 }], forecast: [{ period: '2026-02', value: 11, lo: 9, hi: 13 }] };
+assert.equal(toCsv(...withForecast(['month', 'orders'], forecast)), 'month,orders,likely_low,likely_high,kind\n2026-01,10,,,past\n2026-02,11,9,13,forecast');

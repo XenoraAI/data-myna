@@ -13,10 +13,16 @@ export interface Step {
 export interface Forecast {
   measure: string;
   column: string; // result column it extends
+  /** The query whose rows it was made from, and those rows with the empty months. Forecasts of older chats lack these. */
+  sql?: string;
+  history?: { period: string; value: number }[];
+  history_months?: number;
+  kind?: "total" | "average" | "percent";
+  grade?: "good" | "rough" | "poor"; // how far it was off on past months
   method: string;
   forecast: { period: string; value: number; lo: number; hi: number }[];
   range: string; // "80% prediction interval"
-  backtest_mape_pct: number | null;
+  backtest_mape_pct: number | null; // the average miss on past months, in %
   notes: string[];
 }
 

@@ -146,7 +146,15 @@ test("ask, follow up, investigate and open the query", async () => {
   await page.getByLabel("Your question").fill("Predict revenue for the next 3 months");
   await page.keyboard.press("Enter");
   await expect(page.getByText("Revenue should keep growing")).toBeVisible({ timeout: 60_000 });
+  const box = page.getByRole("region", { name: "Forecast: revenue" });
+  await expect(box.getByRole("row")).toHaveCount(4);
+  await expect(box).toContainText("calculated on this computer and not by the AI");
   await shot("06-investigate");
+  await box.scrollIntoViewIfNeeded();
+  await shot("105-forecast");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot("105-forecast-dark");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await page.locator("article").nth(0).getByRole("button", { name: "Open in SQL Editor" }).click();
   await expect(page.getByLabel("Query", { exact: true })).toContainText(/strftime/i);
   await page.getByRole("button", { name: "Back to chat" }).click();
