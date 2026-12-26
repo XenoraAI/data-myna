@@ -9,7 +9,7 @@ import { ConnectionForm, TestSteps, userMissing } from "./connection-form";
 import { DatabasePicker, inDatabase, listDatabases, type Choice } from "./database-picker";
 import { FilePicker, filesReady, toItems } from "./file-picker";
 import { emptyConnection, KindMark, kindName, KINDS } from "./kinds";
-import { TablePicker } from "./table-picker";
+import { nounOf, purpose, TablePicker } from "./table-picker";
 
 const settings = () => ({ currency: defaultCurrency(), answers: { llmConfigId: null } });
 
@@ -112,8 +112,9 @@ export function AddSource() {
   }
   if (tables) {
     return (
-      <Page back={nav} title="Choose tables" text="Questions are answered from these. The SQL Editor can still read every table.">
-        <TablePicker tables={tables} chosen={chosen} onChange={setChosen} />
+      <Page back={nav} {...purpose(nounOf(kind))}>
+        <TablePicker noun={nounOf(kind)} tables={tables} chosen={chosen} onChange={setChosen} />
+        <p aria-live="polite" className="mt-3 text-warn">{!chosen.size ? `Questions need at least one ${nounOf(kind)}. Select one to continue.` : chosen.size > 500 && `Select at most 500 ${nounOf(kind)}s.`}</p>
         {last(chosen.size > 0 && chosen.size <= 500, () => api.createSource({ name: name.trim(), connector: kind, connection: at(choice), tables: [...chosen], enrich: enrich && hasAi, settings: settings() }))}
       </Page>
     );

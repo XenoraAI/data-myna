@@ -490,10 +490,10 @@ test("add a CSV file and change a data source", async () => {
   await page.getByRole("button", { name: "Add data source" }).click();
   await page.getByRole("button", { name: "PostgreSQL" }).click();
   await page.getByLabel("Port", { exact: true }).fill("1");
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("Enter the user name.");
   await page.getByLabel("User name").fill("ann");
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Nothing is listening on localhost port 1. Check that PostgreSQL is running.");
   await shot("14-connect-failed");
 });
@@ -547,7 +547,7 @@ test("a data source asks what to open", async () => {
   await page.route((u) => u.pathname.endsWith("/datasources"), (route) => route.fulfill({ json: [...all,
     like(1, { name: "Orders of all shops in the northern region since the year 2019, copied every night", connector: "mongodb", location: "reporting.internal.example.com:27017/orders_of_all_shops_and_every_warehouse" }),
     like(2, { name: "Payroll", connector: "postgres", location: "db.example.com:5432/payroll", locked: true }),
-    like(3, { name: "Old stock", status: "Needs attention", tablesSelected: 0, rowsApprox: 0, statusMessage: "Choose tables for questions: the ones that were chosen are gone." }),
+    like(3, { name: "Old stock", status: "Needs attention", tablesSelected: 0, rowsApprox: 0, statusMessage: "Select tables for questions: the ones that were selected are gone." }),
     like(4, { name: "Web shop", connector: "mysql", location: "shop.example.com:3306/shop", status: "Error", statusMessage: "Nothing is listening on shop.example.com port 3306. Check that MySQL is running" })] }));
   const size = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], was = w.getSize(); w.setSize(880, 560); return was; });
   await page.reload();
@@ -664,6 +664,63 @@ test("hidden fields can be looked at, for every kind of data source", async () =
   await nav("New question");
 });
 
+test("it is clear that questions use only the selected tables", async () => {
+  const main = page.getByRole("main"), all = main.getByRole("checkbox", { name: /^All (table|collection)s$/ });
+  const settings = async () => { await nav("Data sources"); await page.getByRole("button", { name: /^Settings for .*Sample/ }).click(); };
+  await settings();
+  await expect(main.getByRole("heading", { name: "Select tables to ask questions about" })).toBeVisible();
+  await expect(main.getByText("The AI uses only the selected tables to answer your questions. The SQL Editor can still use every table.")).toBeVisible();
+  const count = main.getByText(/^\d+ of \d+ selected$/), save = main.getByRole("button", { name: "Save tables" });
+  const total = Number((await count.textContent())!.split(" ")[2]);
+  await expect(count).toHaveText(`${total} of ${total} selected`);
+  await all.click();
+  await expect(main.getByText("Questions need at least one table. Select one to save.")).toBeVisible();
+  await expect(save).toBeDisabled();
+  await all.click();
+  await main.getByRole("checkbox", { name: /products/ }).click();
+  await expect(main.getByText("Not saved yet. Questions use the new selection after you click Save tables.")).toBeVisible();
+  await main.getByRole("heading", { name: "Select tables to ask questions about" }).scrollIntoViewIfNeeded();
+  await shot("94-select-tables");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot("95-dark-select-tables");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  await save.click();
+  await expect(page.getByText("Tables saved")).toBeVisible();
+  await expect(main.getByText(/^Not saved yet/)).toHaveCount(0);
+  // The AI has no answer: it cannot know of the table that is left out, so the app says it.
+  await nav("Data sources");
+  await page.getByRole("button", { name: "New question about Sample shop" }).click();
+  await page.getByRole("textbox").last().fill("help me with the products");
+  await page.keyboard.press("Enter");
+  await expect(main.getByText(new RegExp(`^The AI uses ${total - 1} of ${total} tables in .*select it in Settings, under Files\\.$`))).toBeVisible();
+  await shot("96-table-not-selected");
+  await main.getByRole("button", { name: "Settings", exact: true }).click();
+  await all.click();
+  await save.click();
+  await expect(count).toHaveText(`${total} of ${total} selected`);
+  // The same words when a database is added, and MongoDB has collections. No server is asked.
+  const seen = { id: "shop.visits", schema: "shop", name: "visits", kind: "collection", rowCount: 3, comment: "", columns: [] };
+  await page.route((u) => /\/(test|databases|schema)$/.test(u.pathname), (route) => {
+    const at = new URL(route.request().url()).pathname;
+    return route.fulfill({ json: at.endsWith("/databases") ? [{ name: "shop", system: false }] : at.endsWith("/schema") ? { dialect: "mongodb", defaultSchema: "shop", schemas: [], tables: [seen] } : { ok: true, steps: [] } });
+  });
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: "MongoDB" }).click();
+  await page.getByRole("radio", { name: "Connection string" }).click();
+  await page.getByLabel("Connection string", { exact: true }).last().fill("mongodb://db.example.com/shop");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(main.getByRole("heading", { name: "Select collections to ask questions about" })).toBeVisible();
+  await expect(main.getByText("The AI uses only the selected collections to answer your questions. The SQL Editor can still use every collection.")).toBeVisible();
+  await expect(main.getByText("1 of 1 selected")).toBeVisible();
+  await all.click();
+  await expect(main.getByText("Questions need at least one collection. Select one to continue.")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Add data source" })).toBeDisabled();
+  await shot("97-select-collections");
+  await page.unrouteAll();
+  await nav("New question");
+});
+
 test("the settings of a database start with its connection", async () => {
   const main = page.getByRole("main"), tabs = main.getByRole("tab"), chosen = main.getByRole("tab", { selected: true });
   let like: object = {};
@@ -680,7 +737,7 @@ test("the settings of a database start with its connection", async () => {
   const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   for (const connector of ["postgres", "mysql", "mariadb", "sqlserver", "mongodb"]) {
     await open({ connector, connection });
-    await expect(tabs).toHaveText(["Connection", "Tables", "Business context", "Answers"]);
+    await expect(tabs).toHaveText(["Connection", connector === "mongodb" ? "Collections" : "Tables", "Business context", "Answers"]);
     await expect(chosen).toHaveText("Connection");
     if (connector === "postgres") await shot("92-connection-first");
     for (const [w, h] of [[880, 560], size]) {
@@ -941,8 +998,8 @@ test("a real PostgreSQL database", async () => {
   await page.getByRole("button", { name: "PostgreSQL" }).click();
   await page.getByRole("radio", { name: "Connection string" }).click();
   await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.PG_TEST_URL!);
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("heading", { name: "Choose tables" })).toBeVisible();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Select tables to ask questions about" })).toBeVisible();
   await page.getByRole("textbox", { name: "Name" }).fill("Test database");
   await shot("17-choose-tables");
   await page.getByRole("button", { name: "Add data source" }).click();
@@ -951,7 +1008,7 @@ test("a real PostgreSQL database", async () => {
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*Test database/ }).click();
   await page.getByRole("tab", { name: "Tables" }).click();
-  const [count, first] = [page.getByText(/^\d+ of \d+ chosen$/), page.getByRole("tabpanel").getByRole("checkbox").nth(1)];
+  const [count, first] = [page.getByText(/^\d+ of \d+ selected$/), page.getByRole("tabpanel").getByRole("checkbox").nth(1)];
   const before = await count.textContent();
   await first.click();
   await expect(count).not.toHaveText(before!);
@@ -987,7 +1044,7 @@ test("connect without a database name, choose it, and change it later", async ()
     await page.getByLabel("User name").fill(at.username);
     await page.getByLabel("Password", { exact: true }).fill(at.password);
     await shot("40-connect");
-    await page.getByRole("button", { name: "Connect" }).click();
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Choose a database" })).toBeVisible();
     await expect(page.getByRole("main").getByRole("textbox", { name: "Schema" })).toHaveValue("public");
     await expect(page.getByRole("radio", { name: "template1" })).toHaveCount(0);
@@ -1001,7 +1058,7 @@ test("connect without a database name, choose it, and change it later", async ()
     await page.getByLabel("Find a database").fill("");
     await page.getByRole("radio", { name: "postgres" }).check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByRole("heading", { name: "Choose tables" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Select tables to ask questions about" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("postgres");
     await page.getByRole("textbox", { name: "Name" }).fill("Picked");
     await page.getByRole("button", { name: "Add data source" }).click();

@@ -3,8 +3,9 @@ import type { Datasource } from "@/lib/api";
 import { compact } from "@/lib/nlsql/chart";
 import { columnKinds, cutNote, formatCell } from "@/lib/nlsql/format";
 import type { Cell, Result, SendTo, Vote } from "@/lib/nlsql/types";
-import { openInEditor } from "@/lib/state";
+import { openInEditor, view } from "@/lib/state";
 import { Button, ErrorNote, IconButton } from "@/ui/primitives";
+import { nounOf } from "@/sources/table-picker";
 import { TerminalButton } from "@/ui/terminal-button";
 import { ChooseModel, ConfirmMatch, HowAnswered } from "./across";
 import { ChartView, title } from "./chart-view";
@@ -68,8 +69,14 @@ export function ResultCard({ r, question, source, several, chat, id, vote, onVot
     </>
   );
 
+  // No answer, and there are tables the AI does not know of: it cannot say so itself.
+  const left = source && !several && !r.sources && source.tablesSelected < source.tablesTotal && (
+    <div className="flex max-w-[680px] items-center gap-3 text-sm text-muted">
+      <p>The AI uses {source.tablesSelected} of {source.tablesTotal} {nounOf(source.connector)}s in {source.name}. If the one you need is missing, select it in Settings, under {source.connector === "files" ? "Files" : source.connector === "mongodb" ? "Collections" : "Tables"}.</p>
+      <Button small onClick={() => view.set({ name: "sources", id: source.id })}>Settings</Button>
+    </div>);
   if (r.status === "clarification_needed") {
-    return <div className="space-y-4">{steps}<p className="selectable max-w-[680px] text-base">{r.clarification}</p></div>;
+    return <div className="space-y-4">{steps}<p className="selectable max-w-[680px] text-base">{r.clarification}</p>{left}</div>;
   }
   if (r.status === "model_needed") return <ChooseModel r={r} several={!!several} can={!!can} onChoose={onRetry} />;
   if (r.status === "match_needed") return <ConfirmMatch r={r} can={!!can} onDone={() => onRetry()} />;
@@ -79,6 +86,7 @@ export function ResultCard({ r, question, source, several, chat, id, vote, onVot
         <ErrorNote error={{ message: r.error ?? "No answer was found.", hint: "Name the table or the exact measure you want, or try Investigate." }}>
           {can && <Button small icon={RotateCcw} onClick={() => onRetry()}>Try again</Button>}
         </ErrorNote>
+        {left}
         {steps}
         {r.sql && <SqlDetails sql={r.sql} actions={tools} />}
       </div>

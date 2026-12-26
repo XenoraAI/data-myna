@@ -10,7 +10,7 @@ export const needsPassword = (s: Datasource) => s.locked && s.connector !== "fil
 export function openings(s: Datasource): (MenuItem & { icon: NonNullable<MenuItem["icon"]>; /** For screen readers. */ name: string })[] {
   const closed = needsPassword(s) ? { disabled: true, note: "Needs its password" } : {};
   return [
-    { label: "New question", name: `New question about ${s.name}`, icon: MessageSquare, ...(s.tablesSelected ? {} : { disabled: true, note: "No tables chosen" }), ...closed, onSelect: () => { currentSource.set(s.id); view.set({ name: "ask", chat: null }); } },
+    { label: "New question", name: `New question about ${s.name}`, icon: MessageSquare, ...(s.tablesSelected ? {} : { disabled: true, note: "Nothing selected for questions" }), ...closed, onSelect: () => { currentSource.set(s.id); view.set({ name: "ask", chat: null }); } },
     { label: "SQL Editor", name: `SQL Editor for ${s.name}`, icon: FileCode2, ...closed, onSelect: () => { currentSource.set(s.id); openInEditor(s.id, ""); } },
     { label: "Settings", name: `Settings for ${s.name}`, icon: Settings, onSelect: () => view.set({ name: "sources", id: s.id }) },
   ];

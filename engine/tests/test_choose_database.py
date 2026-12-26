@@ -125,7 +125,7 @@ def test_connect_then_choose(api, server, mode):
         # A database without that table: saved, and it says that tables must be chosen again.
         empty = {"postgres": "template1", "sqlserver": "tempdb"}.get(server.kind, "information_schema")
         gone = api.patch(at, json={"connection": {**saved, "database" if mode == "fields" else "chosenDatabase": empty}}).json()
-        assert gone["status"] == "Needs attention" and gone["tables"] == [] and "Choose the tables again" in gone["statusMessage"], gone
+        assert gone["status"] == "Needs attention" and gone["tables"] == [] and "Select the tables again" in gone["statusMessage"], gone
         api.patch(at, json={"connection": {**saved, "database" if mode == "fields" else "chosenDatabase": "dm_own"}})
         r = api.patch(at, json={"connection": {**saved, "database": "", "chosenDatabase": ""}})
         assert r.status_code == 400 and r.json()["detail"]["code"] == "DB_MISSING" and run() == [["dm_own"]]

@@ -1,8 +1,16 @@
 import { useMemo, useState } from "react";
-import type { TableInfo } from "@/lib/api";
+import type { Connector, TableInfo } from "@/lib/api";
 import { Checkbox, Input } from "@/ui/primitives";
 
-export function TablePicker({ tables, chosen, onChange }: { tables: TableInfo[]; chosen: Set<string>; onChange: (c: Set<string>) => void }) {
+/** MongoDB has collections. A loaded file is a table. */
+export const nounOf = (kind: Connector) => (kind === "mongodb" ? "collection" : "table");
+/** What the choice is for. The engine holds the AI to it: its guard refuses a query on any other table. */
+export const purpose = (noun: string) => ({
+  title: `Select ${noun}s to ask questions about`,
+  text: `The AI uses only the selected ${noun}s to answer your questions. The SQL Editor can still use every ${noun}.`,
+});
+
+export function TablePicker({ noun, tables, chosen, onChange }: { noun: string; tables: TableInfo[]; chosen: Set<string>; onChange: (c: Set<string>) => void }) {
   const [q, setQ] = useState("");
   const shown = useMemo(() => tables.filter((t) => t.id.toLowerCase().includes(q.trim().toLowerCase())), [tables, q]);
   const schemas = new Set(tables.map((t) => t.schema)).size > 1;
@@ -11,9 +19,9 @@ export function TablePicker({ tables, chosen, onChange }: { tables: TableInfo[];
   return (
     <div className="overflow-hidden rounded-xl border">
       <div className="flex items-center gap-3 border-b bg-sunken px-3 py-2">
-        <Checkbox label="All tables" checked={!!shown.length && picked === shown.length} some={picked > 0} onChange={(on) => set(shown.map((t) => t.id), on)} />
-        <Input type="search" aria-label="Find a table" placeholder="Find a table" value={q} onChange={(e) => setQ(e.target.value)} className="h-7! max-w-64" />
-        <span className="ml-auto text-xs text-muted tabular-nums">{chosen.size} of {tables.length} chosen</span>
+        <Checkbox label={`All ${noun}s`} checked={!!shown.length && picked === shown.length} some={picked > 0} onChange={(on) => set(shown.map((t) => t.id), on)} />
+        <Input type="search" aria-label={`Find a ${noun}`} placeholder={`Find a ${noun}`} value={q} onChange={(e) => setQ(e.target.value)} className="h-7! max-w-64" />
+        <span className="ml-auto text-xs text-muted tabular-nums">{chosen.size} of {tables.length} selected</span>
       </div>
       <ul className="max-h-[42vh] overflow-y-auto py-1">
         {shown.map((t) => (
@@ -25,7 +33,7 @@ export function TablePicker({ tables, chosen, onChange }: { tables: TableInfo[];
             </Checkbox>
           </li>
         ))}
-        {!shown.length && <li className="px-3 py-2 text-muted">{tables.length ? "No table matches." : "This login sees no tables."}</li>}
+        {!shown.length && <li className="px-3 py-2 text-muted">{tables.length ? `No ${noun} matches.` : `This login sees no ${noun}s.`}</li>}
       </ul>
     </div>
   );

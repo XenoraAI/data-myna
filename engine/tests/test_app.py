@@ -212,6 +212,11 @@ def test_source_settings_verified_answers_and_context(api, shop):
     assert bad.status_code == 400 and "ordrs" in bad.json()["detail"]["message"]
     less = api.patch(f"/datasources/{shop}", json={"tables": ["main.orders", "main.products"]}).json()
     assert less["tablesSelected"] == 2 and "customers.customer_id" not in less["semanticYaml"]
+    # Taken out of the text by hand: the list of selected tables says so too, as questions cannot use it any more.
+    text = less["semanticYaml"]
+    one = text[:text.index("  products:")] if text.index("  orders:") < text.index("  products:") else text.replace(text[text.index("  products:"):text.index("  orders:")], "")
+    assert api.patch(f"/datasources/{shop}", json={"semanticYaml": one}).json()["tables"] == ["main.orders"]
+    assert api.post(f"/datasources/{shop}/verified", json={"question": "How many products?", "sql": "select count(*) from products"}).status_code == 400
 
 
 def test_chats(api, shop):

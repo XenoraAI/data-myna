@@ -15,7 +15,7 @@ import { FilePicker, filesReady, toItems } from "./file-picker";
 import { describe as startDescribing, forgetJob, jobs, stopDescribing } from "./describing";
 import { emptyConnection, kindName } from "./kinds";
 import { openings } from "./openings";
-import { TablePicker } from "./table-picker";
+import { nounOf, purpose, TablePicker } from "./table-picker";
 
 type Tabs = "data" | "context" | "connection" | "answers";
 interface Props { s: DatasourceDetail; done: (s: DatasourceDetail, text?: string) => void; /** Goes to Business context, where the descriptions appear. Not a second time while it runs. */ describe: () => void; describing: boolean }
@@ -27,21 +27,26 @@ function Tables({ s, done, describe, describing }: Props) {
   const [failed, setFailed] = useState<ApiError>();
   const [chosen, setChosen] = useState(new Set(s.tables));
   const { busy, error, run } = useAction();
-  const files = s.connector === "files";
+  const files = s.connector === "files", noun = nounOf(s.connector);
   useEffect(() => { api.schema(s.id).then(setSchema, (e) => setFailed(toError(e))); }, [s.id, s.updatedAt]);
   if (failed) return <ErrorNote error={failed} />;
-  if (!schema) return <Spinner label="Reading the tables" />;
+  if (!schema) return <Spinner label={`Reading the ${noun}s`} />;
   const changed = chosen.size !== s.tables.length || s.tables.some((t) => !chosen.has(t));
-  const save = () => run(async () => done(await api.updateSource(s.id, { tables: [...chosen], enrich: false }), "Tables saved"));
+  const save = () => run(async () => done(await api.updateSource(s.id, { tables: [...chosen], enrich: false }), noun === "table" ? "Tables saved" : "Collections saved"));
   return (
     <div className="space-y-4">
-      <TablePicker tables={schema.tables} chosen={chosen} onChange={setChosen} />
+      <div className="space-y-1">
+        <h2 className="font-medium">{purpose(noun).title}</h2>
+        <p className="text-muted">{purpose(noun).text}{files && " Tables and views that you make there are listed here too."}</p>
+      </div>
+      <TablePicker noun={noun} tables={schema.tables} chosen={chosen} onChange={setChosen} />
       {error && <ErrorNote error={error} />}
       <div className="flex items-center gap-2">
-        <Button variant="primary" busy={busy} disabled={!changed || !chosen.size || describing} onClick={save}>Save tables</Button>
+        <Button variant="primary" busy={busy} disabled={!changed || !chosen.size || describing} onClick={save}>Save {noun}s</Button>
         {!files && <Button icon={Sparkles} disabled={busy || !chosen.size} onClick={async () => { if (describing || !changed || await save()) describe(); }}>{describing ? "Describing…" : "Describe with AI"}</Button>}
         <span className="text-xs text-muted">{s.semanticCoverage}% described</span>
       </div>
+      <p aria-live="polite" className="text-warn">{!chosen.size ? `Questions need at least one ${noun}. Select one to save.` : changed && `Not saved yet. Questions use the new selection after you click Save ${noun}s.`}</p>
     </div>
   );
 }
@@ -80,8 +85,6 @@ function Files({ s, done, describe, describing }: Props) {
         </div>
       </section>
       <section className="space-y-3 border-t pt-5">
-        <h2 className="font-medium">Tables for questions</h2>
-        <p className="text-muted">Questions are answered from these. Tables and views that you make in the SQL Editor are listed here too.</p>
         <Tables key={s.updatedAt} s={s} done={done} describe={describe} describing={describing} />
       </section>
       <ReadOnly s={s} done={done} />
@@ -262,7 +265,7 @@ export function SourceDetail({ id }: { id: string }) {
   if (!s) return <Page back={back} title="Data source">{missing ? <ErrorNote error={missing} /> : <Spinner label="Opening" />}</Page>;
 
   const files = s.connector === "files";
-  const list: [Tabs, string][] = [...(files ? [] : [["connection", "Connection"] as [Tabs, string]]), ["data", files ? "Files" : "Tables"], ["context", "Business context"], ["answers", "Answers"]];
+  const list: [Tabs, string][] = [...(files ? [] : [["connection", "Connection"] as [Tabs, string]]), ["data", files ? "Files" : s.connector === "mongodb" ? "Collections" : "Tables"], ["context", "Business context"], ["answers", "Answers"]];
   const rename = () => { setDialog(undefined); void run(async () => done(await api.updateSource(id, { name }), "Renamed")).then((ok) => { if (!ok) toast("That name is taken or not valid", true); }); };
   const describe = () => { setTab("context"); void startDescribing(id, s.name); };
   const props = { s, done, describe, describing };

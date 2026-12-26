@@ -98,7 +98,7 @@ class CrossService:
             raise ConnectorError("BAD_MATCH", "Match a column of one source with a column of another.")
         for ds_id, column in (left, right):
             if column not in self._source(tenant_id, ds_id, set()).columns:
-                raise ConnectorError("BAD_MATCH", f"There is no column {column} in the chosen tables.")
+                raise ConnectorError("BAD_MATCH", f"There is no column {column} in the selected tables.")
         match_repo.add(left, right)
 
     def _source(self, tenant_id: str, ds_id: str, taken: set[str]) -> Source:

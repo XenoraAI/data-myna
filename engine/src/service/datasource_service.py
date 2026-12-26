@@ -86,7 +86,7 @@ class DatasourceService:
 
         cat = catalog.draft(live, tables, ds, adapter.cfg.database or ds, values_for if adapter.sqlglot_dialect else None)
         if not cat["tables"]:
-            raise ConnectorError("NO_TABLES", "Choose at least one table.")
+            raise ConnectorError("NO_TABLES", "Select at least one table.")
         if old_yaml:
             cat = catalog.merge(cat, catalog.parse(old_yaml))
         error = None
@@ -177,8 +177,9 @@ class DatasourceService:
                 patch.update(self._checked(text, adapter, live))
                 if row["connector"] == "files":
                     patch.update(self._files_state(text, adapter, live))
-            elif connect and text:  # maybe another database: keep the chosen tables that it has too
-                patch.update(self._drift(text, adapter, live, "Choose the tables again: "))
+            elif connect and text:  # maybe another database: keep the selected tables that it has too
+                patch.update(self._drift(text, adapter, live, "Select the tables again: "))
+            if b.tables is None and text:  # the list shows what questions use, also after the text was edited by hand
                 kept = catalog.allowed_ids(catalog.parse(text), adapter.default_schema())
                 patch["tables"] = [t.id for t in live if t.id in kept]
         return {**to_api(self.repo.update(tenant_id, ds_id, patch, synced=connect), detail=True), "enrichError": enrich_error}
@@ -280,7 +281,7 @@ class DatasourceService:
             text = patch["semantic_yaml"] = catalog.follow(text, renames, before, live, adapter.default_schema())
             patch.update(self._files_state(text, adapter, live))
             if not patch["tables"]:
-                patch.update(status="Needs attention", status_message="Choose tables for questions: the ones that were chosen are gone.")
+                patch.update(status="Needs attention", status_message="Select tables for questions: the ones that were selected are gone.")
         else:
             patch["stats"] = stats(catalog.parse(text), live, adapter.default_schema())
         self.repo.update(tenant_id, ds_id, patch)
