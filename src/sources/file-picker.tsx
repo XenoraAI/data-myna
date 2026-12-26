@@ -1,5 +1,6 @@
 import { FileSpreadsheet, Upload, X } from "lucide-react";
-import { useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent } from "react";
+import { inWords } from "@/ask/scope";
 import { api, toError, type FilePreview } from "@/lib/api";
 import { Button, cx, ErrorNote, IconButton, Input, Spinner } from "@/ui/primitives";
 
@@ -11,18 +12,24 @@ export function FilePicker({ items, onChange, taken }: { items: FilePreview[]; o
   const [over, setOver] = useState(false);
   const [errors, setErrors] = useState<{ message: string; hint: string | null }[]>([]);
   const [open, setOpen] = useState<string>();
+  const [already, setAlready] = useState<string[]>([]);
+  // The list as it is now, also for files that are chosen while others are still being read.
+  const now = useRef(items), before = useRef(Promise.resolve());
+  now.current = items;
 
-  async function add(paths: string[]) {
+  const add = (paths: string[]) => (before.current = before.current.then(() => read(paths)));
+  async function read(paths: string[]) {
     setReading(true);
     setErrors([]);
-    const names = [...taken, ...items.map((i) => i.table)];
-    for (const path of paths.filter((p) => p && !items.some((i) => i.path === p))) {
+    setAlready([]);
+    for (const path of paths.filter(Boolean)) {
       const name = path.split(/[\\/]/).at(-1)!;
+      if (now.current.some((i) => i.path === path)) { setAlready((all) => [...all, name]); continue; }
       if (!OK.test(name)) { setErrors((e) => [...e, { message: `${name} is not a CSV, Excel or JSON file.`, hint: null }]); continue; }
       try {
-        const found = await api.previewFile(path, names);
-        names.push(...found.map((f) => f.table));
-        onChange((now) => [...now, ...found]);
+        const found = await api.previewFile(path, [...taken, ...now.current.map((i) => i.table)]);
+        now.current = [...now.current, ...found];
+        onChange((all) => [...all, ...found]);
       } catch (e) { const { message, hint } = toError(e); setErrors((all) => [...all, { message: message.includes(name) ? message : `${name}: ${message}`, hint }]); }
     }
     setReading(false);
@@ -37,8 +44,10 @@ export function FilePicker({ items, onChange, taken }: { items: FilePreview[]; o
         <Upload className="size-5 text-accent" />
         <p>Drop CSV, Excel or JSON files here</p>
         <Button small onClick={async () => { const p = await window.desktop.chooseFiles(); if (p.length) void add(p); }}>Choose files</Button>
+        <p className="text-xs text-muted">Hold {window.desktop.platform === "darwin" ? "Command" : "Ctrl"} to choose several files.</p>
       </div>
       {reading && <Spinner label="Reading the file" />}
+      {!!already.length && <p role="status" className="wrap-anywhere text-muted">{inWords(already)} {already.length === 1 ? "is" : "are"} already in the list.</p>}
       {errors.map((e, i) => <ErrorNote key={i} error={e} />)}
       {!!items.length && (
         <ul className="divide-y overflow-hidden rounded-xl border">

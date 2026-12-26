@@ -576,6 +576,52 @@ test("SQL Editor: run all, sort, filter, copy, export, plan, format, files, stru
   await shot("25-structure");
 });
 
+test("several files: at once, one after the other, and the same one again", async () => {
+  const main = page.getByRole("main"), rows = main.locator("li").filter({ hasText: "Preview" }), choose = main.getByRole("button", { name: "Choose files" });
+  const file = (name: string, text: string) => { const at = path.join(userData, name); writeFileSync(at, text); return at; };
+  const many = Array.from({ length: 200_000 }, (_, i) => `2026-01-${String((i % 28) + 1).padStart(2, "0")},Store ${i % 40},${i * 1.5},some words in a note ${i}`);
+  const big = file("sales.csv", `day,store,amount,note\n${many.join("\n")}\n`), stores = file("stores.csv", "store,city\nStore 1,Pune\n"), targets = file("targets.csv", "store,target\nStore 1,10\n"), empty = file("empty.csv", "");
+  mkdirSync(path.join(userData, "other"), { recursive: true });
+  const twin = file(path.join("other", "stores.csv"), "store,city\nStore 2,Bonn\n");
+  // Stands in for the window of the system, which stays open for a moment.
+  const pick = (...files: string[]) => app.evaluate(({ dialog }, files) => { const g = globalThis as unknown as { asked: number }; g.asked = 0; dialog.showOpenDialog = async () => { g.asked++; await new Promise((r) => setTimeout(r, 300)); return { canceled: !files.length, filePaths: files }; }; }, files);
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await expect(main.getByText(/^Hold (Command|Ctrl) to choose several files\.$/)).toBeVisible();
+  await pick(big, stores);
+  await choose.dblclick(); // one window, not two
+  await expect(rows).toHaveCount(2);
+  await page.waitForTimeout(500);
+  expect(await app.evaluate(() => (globalThis as unknown as { asked: number }).asked)).toBe(1);
+  // Again: what is there stays, also when a file has the same name.
+  await pick(targets, twin);
+  await choose.click();
+  await expect(rows).toHaveCount(4);
+  expect(new Set(await main.getByLabel("Table", { exact: true }).evaluateAll((all) => all.map((x) => (x as HTMLInputElement).value))).size).toBe(4);
+  // The same file, and one that cannot be read beside a good one that was left out before.
+  await main.getByRole("button", { name: "Leave out" }).nth(2).click();
+  await expect(rows).toHaveCount(3);
+  await pick(big, empty, targets);
+  await choose.click();
+  await expect(rows).toHaveCount(4);
+  await expect(main.getByRole("status").filter({ hasText: "already" })).toHaveText("sales.csv is already in the list.");
+  await expect(main.getByRole("alert")).toContainText("empty.csv");
+  await shot("150-several-files");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot("150-several-files-dark");
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  // Closed without a choice: nothing changes. Then all of them are loaded.
+  await pick();
+  await choose.click();
+  await page.waitForTimeout(500);
+  await expect(rows).toHaveCount(4);
+  await goOn();
+  await expect(main.getByText("4 of 4 selected", { exact: true })).toBeVisible();
+  await main.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove it" }).click();
+});
+
 test("add a CSV file and change a data source", async () => {
   const csv = path.join(userData, "Shop Visits.csv");
   writeFileSync(csv, "Day,Visitors,City\n2026-01-01,120,Pune\n2026-01-02,95,Mumbai\n2026-01-03,143,Pune\n");
