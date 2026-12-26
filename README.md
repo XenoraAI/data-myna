@@ -22,8 +22,10 @@ DataMyna is a free, open-source desktop app for macOS, Windows and Linux.
 
 ## What it does
 
-- **Ask.** Type a question and get an answer, a chart, a table and the SQL behind it. *Investigate* runs several queries, for questions about causes, comparisons and predictions.
+- **Ask.** Type a question and get an answer, a chart, a table and the SQL behind it. *Investigate* runs several queries, for questions about causes and comparisons. Ask for a prediction, and a statistical method on your computer works it out from your past months, with its likely range and how far off it usually was.
 - **Several sources in one question.** Ask about two or three together, such as SQL Server and an Excel file. The rows are matched on your computer.
+- **Several schemas in one database.** Tick which ones a chat may use before its first question. The AI gets to know only their tables, and each answer says which schemas it read.
+- **Business terms.** Say in plain words what "active employee" or "net revenue" means for you, and the AI follows it in every answer. It can suggest terms from your tables, and you decide which ones to keep.
 - **Quality.** Vote on answers, see which ones need attention, and correct them. Keep verified questions that similar questions follow, and test whether the AI still answers them right.
 - **SQL Editor.** Every database and schema your login can open, with saved queries, history, query plans and export. AI can write or fix a query; you press Run.
 - **Change data yourself.** Add, edit and delete rows in the SQL Editor, and confirm every change first. This also works for loaded Excel, CSV and JSON files: the changes go to DataMyna's copy, never to the file. Turn on *Read-only* for a database that must not change. The AI can only read, always.
@@ -34,7 +36,7 @@ The [guide](docs/guide.html) explains each of these step by step. It is a web pa
 | | |
 |---|---|
 | **Databases** | PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB |
-| **Files** | CSV, Excel (.xlsx), JSON |
+| **Files** | CSV, Excel (.xlsx), JSON. Files with the same columns can fill one table |
 | **AI** | Anthropic, OpenAI, Google Gemini, DeepSeek, Mistral, or a local server such as Ollama or LM Studio |
 
 ## Download
@@ -73,7 +75,7 @@ npm run setup   # installs the packages and prepares the Python engine, a few mi
 npm run dev     # starts the app, and reloads it as you edit; the first start downloads Electron
 ```
 
-In the app, add an AI key or a local AI server, then connect a database or choose "Try it with sample data".
+In the app, add an AI key or a local AI server, then add a data source or choose "Try it with sample data". A new data source has three steps: its connection or files, its tables and what they mean, and how to answer. Only the first, and one selected table, are needed; the same places are in its settings.
 
 ## Build the installer
 
@@ -91,7 +93,7 @@ Build on the system you build for: macOS makes a `.dmg` and `.zip`, Windows an `
 - API keys and database passwords are encrypted. The encryption key is kept in the system's keychain (macOS Keychain, Windows DPAPI, or the Linux keyring; without a Linux keyring the app says so in Settings).
 - AI only ever reads. Every query passes a read-only check and runs in a read-only transaction where the database has one. A database login that can only read is still the best protection.
 - Your AI provider receives your questions, the names and descriptions of your tables and columns, some sample values, and the first rows of a result. It gets nothing until you ask. With an AI server on your own computer nothing leaves it. The guide lists [what is sent when](docs/guide.html#privacy).
-- Columns marked as personal data are masked or left out of everything the AI gets, whatever query it writes ([how](docs/guide.html#personal)).
+- Personal data is treated like any other data: names, email addresses or salaries in your tables can be among the sample values and rows that your AI provider receives. If a column must not go there, open the data source, then Tables and context, the table, and More beside the column. Under "Keep from the AI" choose its values (the AI can still count and filter by it) or all of it. Or use a local model.
 - If a data source is set to a local model, or its provider was removed, nothing about it goes to another provider before you agree.
 - There is no telemetry.
 
@@ -100,7 +102,7 @@ Build on the system you build for: macOS makes a `.dmg` and `.zip`, Windows an `
 - AI can write a wrong query. The app shows the SQL of every answer, so check it before you rely on a number.
 - A table or chart shows at most 5,000 rows, and says so when an answer was cut.
 - A question about several sources works in Quick mode, with two or three sources.
-- MongoDB can be read, not changed, and Investigate does not work with it yet.
+- MongoDB can be read, not changed. Questions and predictions work with it, Investigate does not yet. Without a database name, a data source has every database that the user may read, but one query reads collections of one database only.
 
 The [guide](docs/guide.html#limits) has the full list.
 

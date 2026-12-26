@@ -256,9 +256,9 @@ def test_a_query_runs_where_its_tab_is(srv):
 def test_the_ai_keeps_the_sources_own_tables(srv):
     srv.get("schema", database="dm_second")
     assert f"t:{srv.id}" not in schema_cache._cache
-    own = [k for k in schema_cache._cache if k.endswith(f":{srv.id}")]
+    own = [k for k in schema_cache._cache if f":{srv.id}:at " in k]
     srv.get("schema")
-    own = [k for k in schema_cache._cache if k.endswith(f":{srv.id}")]
+    own = [k for k in schema_cache._cache if f":{srv.id}:at " in k]
     assert len(own) == 1
     before = [t.id for t in schema_cache._cache[own[0]][1]]
     srv.get("schema", database="dm_second", refresh=True)

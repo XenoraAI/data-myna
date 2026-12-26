@@ -27,6 +27,10 @@ class DatabaseAdapter(ABC):
     def introspect(self) -> list[Table]:
         """Tables/collections with columns, keys and row counts."""
 
+    def read_fields(self, live: list[Table], ids: set[str]) -> None:
+        """Fills in, in place, the tables of `live` with these ids that introspect() only named (read=False). One that
+        cannot be read leaves the list."""
+
     @abstractmethod
     def run_readonly(self, query: str, max_rows: int, timeout_ms: int | None = None) -> dict:
         """{columns, rows, rowCount, truncated, elapsedMs}. Must never write."""
@@ -34,6 +38,10 @@ class DatabaseAdapter(ABC):
     @abstractmethod
     def default_schema(self) -> str:
         """Schema (or database) that bare table names resolve to."""
+
+    def place(self) -> str:
+        """Which database this is, without the login: the same text for the same server, database and default schema."""
+        return self.default_schema()
 
     def nameless(self) -> bool:
         """No database is named, so there is nothing to read yet. test() and databases() still work."""

@@ -1,9 +1,10 @@
 import { APP_NAME } from "@/lib/name";
 import { Check, CircleAlert, Minus, X } from "lucide-react";
-import { useState } from "react";
-import type { Connection, Connector, TestResult } from "@/lib/api";
-import { cx, Field, Input, Segmented, Select } from "@/ui/primitives";
-import { ChooseDatabase } from "./database-picker";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, type Connection, type Connector, type TestResult } from "@/lib/api";
+import { Button, cx, ErrorNote, Field, Input, Segmented, Select, Spinner, useAction } from "@/ui/primitives";
+import { SecretInput } from "@/ui/secret-input";
+import { ChooseDatabase, DatabaseDialog } from "./database-picker";
 import { kindOf } from "./kinds";
 
 const SSL = [["prefer", "Use it if the server offers it"], ["require", "Always"], ["verify-ca", "Always, and check the certificate"], ["verify-full", "Always, and check certificate and host name"], ["disable", "Never"]];
@@ -24,15 +25,16 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
     <Field label={label} hint={hint}>{(id) => <textarea id={id} rows={3} spellCheck={false} value={c[key]} placeholder={saved && key === "clientCert" ? "Saved. Paste a new one to replace it." : "-----BEGIN CERTIFICATE-----"} onChange={(e) => set({ [key]: e.target.value })} className="field font-mono text-xs" />}</Field>
   );
   const mongo = kind === "mongodb";
+  const keeps = !!saved && c.hasPassword && !c.uriDisplay; // of a saved connection string, the password is not known
   return (
     <div className="space-y-4">
       <Segmented label="How to connect" value={c.mode} onChange={(mode) => set({ mode })} options={[{ value: "fields", label: "Fields" }, { value: "uri", label: "Connection string" }]} />
       {c.mode === "uri" ? <>
-        <Field label="Connection string" hint={saved ? `Saved: ${c.uriDisplay ?? "hidden"}. Leave blank to keep it.` : "Encrypted on this computer."}>
-          {(id) => <Input id={id} type="password" value={c.uri} onChange={(e) => set({ uri: e.target.value, chosenDatabase: "" })} className="font-mono"
-            placeholder={mongo ? "mongodb+srv://user:password@cluster.example.net/shop" : `${kind === "postgres" ? "postgresql" : kind === "sqlserver" ? "mssql" : kind}://user:password@host:${kindOf(kind)!.port}/shop`} />}
+        <Field label="Connection string" hint={`${saved && c.uriDisplay ? `Saved: ${c.uriDisplay}. Leave blank to keep it.` : "Encrypted on this computer."}${mongo ? " With a database name at its end, such as /shop, only that database is used. Without one, every database that this user may read. /admin is only where you sign in, so it counts as none." : ""}`}>
+          {(id) => <SecretInput id={id} what="connection string" value={c.uri} onChange={(e) => set({ uri: e.target.value, chosenDatabase: "" })} className="font-mono"
+            placeholder={saved && c.uriDisplay ? "Saved. Paste a new one to replace it." : mongo ? "mongodb+srv://user:password@cluster.example.net/" : `${kind === "postgres" ? "postgresql" : kind === "sqlserver" ? "mssql" : kind}://user:password@host:${kindOf(kind)!.port}/shop`} />}
         </Field>
-        {saved && <div className="flex items-center gap-3">{c.chosenDatabase && <span>Database: <span className="font-medium">{c.chosenDatabase}</span></span>}<ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} /></div>}
+        <div className="flex items-center gap-3">{c.chosenDatabase && <span>Database: <span className="font-medium">{c.chosenDatabase}</span></span>}<ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} /></div>
       </> : <>
         <div className="grid grid-cols-[1fr_110px] gap-3">
           {text("Host", "host")}
@@ -41,16 +43,16 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
         {mongo && <label className="flex items-center gap-2"><input type="checkbox" checked={c.srv} onChange={(e) => set({ srv: e.target.checked })} className="accent-(--accent)" />The host is an SRV name, as in MongoDB Atlas</label>}
         <div className="grid grid-cols-2 gap-3">
           {text("User name", "username", { placeholder: kindOf(kind)!.user && `for example ${kindOf(kind)!.user}`, error: tried && userMissing(kind, c) ? "Enter the user name." : undefined })}
-          <Field label="Password" hint={saved && c.hasPassword ? "Leave blank to keep the saved one." : undefined}>
-            {(id) => <Input id={id} type="password" value={c.password} placeholder={saved && c.hasPassword ? "••••••••" : ""} onChange={(e) => set({ password: e.target.value })} />}
+          <Field label="Password" hint={keeps ? "Leave blank to keep the saved one." : undefined}>
+            {(id) => <SecretInput id={id} what="password" value={c.password} placeholder={keeps ? "Saved. Type to replace it." : ""} onChange={(e) => set({ password: e.target.value })} />}
           </Field>
-          {saved ? text("Database", "database") : text("Database (optional)", "database", { hint: "Leave blank to choose after connecting." })}
+          {saved && !mongo ? text("Database", "database") : text("Database (optional)", "database", { hint: mongo ? "Leave blank for every database that this user may read." : "Leave blank to choose after connecting." })}
           {(kind === "postgres" || kind === "sqlserver") && (saved || c.database.trim()) && text("Schema", "defaultSchema")}
           {mongo && text("Sign-in database", "authSource")}
         </div>
-        {saved && <ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} />}
+        <div><ChooseDatabase kind={kind} connection={c} source={saved} onChange={onChange} /></div>
       </>}
-      <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="text-accent hover:underline">{more ? "Hide security options" : "Security options"}</button>
+      <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="block text-accent hover:underline">{more ? "Hide security options" : "Security options"}</button>
       {more && (
         <div className="space-y-4 rounded-xl border p-4">
           <Field label="Encrypted connection (TLS)">{(id) => <Select id={id} value={c.sslMode} onChange={(e) => set({ sslMode: e.target.value })}>{SSL.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>}</Field>
@@ -65,10 +67,41 @@ export function ConnectionForm({ kind, value: c, onChange, saved, tried }: { kin
   );
 }
 
+/** Goes on with the connection, or shows why it does not work. "choose": the server wants to know which database. */
+export type Submit = (c: Connection, show: (t: TestResult) => void) => Promise<"choose" | void>;
+
+/** The whole first place, when a source is added and in its settings. `children`: what belongs to the SQL Editor. */
+export function ConnectionStep({ kind, value: c, onChange, saved, label, onSubmit, children }: { kind: Connector; value: Connection; onChange: (c: Connection) => void; saved?: string; label: string; onSubmit: Submit; children: ReactNode }) {
+  const [test, setTest] = useState<TestResult>();
+  const [tried, setTried] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const { busy, error, run: act } = useAction();
+  const run = (fn: () => Promise<unknown>) => { setTried(true); setTest(undefined); if (!userMissing(kind, c)) void act(fn); };
+  const submit = (now: Connection) => run(async () => { if (await onSubmit(now, setTest) === "choose") setChoosing(true); });
+  return (
+    <div className="max-w-[560px] space-y-6">
+      <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); submit(c); }}>
+        <ConnectionForm kind={kind} value={c} onChange={(next) => { setTest(undefined); onChange(next); }} saved={saved} tried={tried} />
+        {test && <TestSteps result={test} />}
+        {error && <ErrorNote error={error} />}
+        <div className="flex gap-2">
+          <Button type="submit" variant="primary" busy={busy}>{label}</Button>
+          <Button disabled={busy} onClick={() => run(async () => setTest(await api.testConnection(kind, c, saved)))}>Test</Button>
+          {busy && <Spinner label="Connecting and reading the database" />}
+        </div>
+      </form>
+      {choosing && <DatabaseDialog kind={kind} connection={c} source={saved} onClose={() => setChoosing(false)} onChange={(next) => { onChange(next); submit(next); }} />}
+      <section className="space-y-3 border-t pt-5"><h2 className="font-medium">SQL Editor</h2>{children}</section>
+    </div>
+  );
+}
+
 export function TestSteps({ result }: { result: TestResult }) {
   const icon = { passed: Check, warning: CircleAlert, failed: X, skipped: Minus };
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!result.ok) box.current?.scrollIntoView({ block: "nearest" }); }, [result]); // the reason is at its end
   return (
-    <div className="selectable space-y-2 rounded-xl border p-4" role="status">
+    <div ref={box} className="selectable scroll-my-4 space-y-2 rounded-xl border p-4" role="status">
       <ul className="space-y-1.5">
         {result.steps.map((s) => {
           const I = icon[s.state];

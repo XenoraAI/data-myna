@@ -33,6 +33,9 @@ class ConnectionConfig(BaseModel):
     # MongoDB
     srv: bool = False
     auth_source: str = "admin"
+    # A connection string that ends in "/admin" says where to sign in, not which data to use. False only for a source that
+    # was saved before this was so: it changes when its connection is saved or its collections are refreshed.
+    admin_signs_in: bool = False
     replica_set: str = ""
     read_preference: str = "secondaryPreferred"
     sample_size: int = 1000
@@ -97,6 +100,7 @@ class Table:
     sizeBytes: int | None = None
     comment: str = ""
     columns: list[Column] = field(default_factory=list)
+    read: bool = True  # False: only the name is known so far, see DatabaseAdapter.read_fields()
 
 
 # Where a person can change data in the SQL Editor.
@@ -160,3 +164,4 @@ class SemanticContext:
     schema_text: str             # catalog rendered for the prompt
     glossary_text: str
     personal: Any = None         # security/personal.py: which columns the AI may not see
+    several: bool = False        # the source has selected tables in more than one schema

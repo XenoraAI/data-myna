@@ -1,6 +1,7 @@
 """AgentService (Investigate / Predict) with fake ports: scripted tool calls, no database."""
 import datetime
 import time
+from types import SimpleNamespace
 
 from test_sql_query_service import FakeAdapter, FakeLLM, service
 
@@ -123,7 +124,7 @@ def test_stored_values_are_read_again_after_ten_minutes(monkeypatch):
     ds = a.queries.get_database("t1", "ds1")
     stored, reads = ["Chennai"], []
     monkeypatch.setattr(a, "_value_index", lambda *_: reads.append(1) or [("orders.city", list(stored))])
-    find = lambda text: a._find_values("t1", "ds1", ds, None, None, text)  # noqa: E731
+    find = lambda text: a._find_values("t1", "ds1", ds, None, SimpleNamespace(allowed=[]), text)  # noqa: E731
     assert find("chenai") and not find("mumbay")
     stored.append("Mumbai")
     assert not find("mumbay") and len(reads) == 1  # cached

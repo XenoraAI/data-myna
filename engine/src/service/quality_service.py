@@ -13,7 +13,8 @@ from llm import consent
 from repository import db, quality_repo
 from security import sql_guard
 from semantic import catalog
-from service.sql_query_service import SqlQueryService, checked, limits, run_capped, verified_of
+from service.agent_service import needs_forecast
+from service.sql_query_service import EVERY, SqlQueryService, checked, fits, limits, run_capped, schemas_read, verified_of
 
 SHOWN = 100  # rows of each result that are kept to look at
 
@@ -155,7 +156,14 @@ class QualityService:
         model = consent.own_model(ds.name, ds.settings)  # never another provider than the source's own
         ds.settings = {**ds.settings, "answers": {**(ds.settings.get("answers") or {}), "llmConfigId": model}}
         with q.watch(ds):
-            ctx = q.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
+            # The saved query says which schemas the question is about. One that can't be read fails before the AI is asked.
+            try:
+                about = schemas_read(adapter, [saved["sql"]])
+                ctx = q.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}", about)
+            except ConnectionFailed:
+                raise
+            except Exception:
+                ctx = q.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}", EVERY)
             result = self._compare(tenant_id, ds, adapter, ctx, saved)
         result = {**result, "model": model, "at": db.now()}
         quality_repo.keep_test(ds_id, catalog.same(saved["question"]), saved["sql"], result)
@@ -165,13 +173,15 @@ class QualityService:
         def said(status: str, message: str = "", expected=None, actual=None) -> dict:
             return {"status": status, "message": message, "expected": expected, "actual": actual}
 
+        if needs_forecast(saved["question"]):  # the saved query holds only the past months
+            return said("skipped", "This asks for a prediction, and a prediction changes with every month, so there is nothing to compare.")
         shown = verified_of(ctx.catalog)
-        if saved not in shown:
-            return said("skipped", "The saved query uses personal data that the AI may not see, so the AI can't be tested on it.")
         max_rows, timeout_ms = limits(ds)
         try:
             safe = (sql_guard.validate(saved["sql"], ctx.allowed, ctx.default_schema, max_rows, adapter.sqlglot_dialect)
                     if adapter.sqlglot_dialect else mongo_guard(saved["sql"], ctx.allowed, ctx.default_schema))
+            if saved not in shown and fits(ctx, adapter.sqlglot_dialect, saved["sql"]):  # one that does not fit fails below
+                return said("skipped", "The saved query uses personal data that the AI may not see, so the AI can't be tested on it.")
             query = checked(ctx, adapter, safe)
             expected = {**query.cover(run_capped(adapter, query.run, max_rows, timeout_ms)), "sql": saved["sql"]}
         except ConnectionFailed:

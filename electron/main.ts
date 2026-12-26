@@ -105,10 +105,18 @@ function handle(channel: string, fn: (arg: never) => unknown) {
   });
 }
 
+/** One file window at a time: macOS never shows a second one, and what asked for it would wait for ever. */
+let choosing = false;
+async function choose<T>(ask: () => Promise<T>): Promise<T | null> {
+  if (choosing) return null;
+  choosing = true;
+  try { return await ask(); } finally { choosing = false; }
+}
+
 /** A path from the save dialog that surely has this ending, so a page can never have another kind of file written. */
 async function savePath(name: string, kind: string, label: string) {
   const safe = String(name).replace(/[^\p{L}\p{N} _-]+/gu, " ").trim().slice(0, 60) || "query";
-  const { filePath } = await dialog.showSaveDialog(window!, { defaultPath: `${safe}.${kind}`, filters: [{ name: label, extensions: [kind] }] });
+  const filePath = (await choose(() => dialog.showSaveDialog(window!, { defaultPath: `${safe}.${kind}`, filters: [{ name: label, extensions: [kind] }] })))?.filePath;
   if (!filePath) return null;
   if (path.extname(filePath).toLowerCase() === `.${kind}`) return filePath;
   const full = `${filePath}.${kind}`; // the dialog has not asked about replacing this one
@@ -160,13 +168,13 @@ async function main() {
   handle("engine-retry", async (repair: Repair) => (await started).retry(["restore", "empty"].includes(repair) ? repair : ""));
   handle("about", () => ({ version: app.getVersion(), dataDir: dataDir(), keychain: keychainProtected() }));
   handle("choose-files", async () => {
-    const picked = await dialog.showOpenDialog(window!, {
+    const picked = await choose(() => dialog.showOpenDialog(window!, {
       properties: ["openFile", "multiSelections"], filters: [{ name: "CSV, Excel and JSON files", extensions: FILES }],
-    });
-    return picked.filePaths;
+    }));
+    return picked?.filePaths ?? [];
   });
   handle("open-sql", async () => {
-    const { filePaths: [file] } = await dialog.showOpenDialog(window!, { properties: ["openFile"], filters: SQL_FILE });
+    const file = (await choose(() => dialog.showOpenDialog(window!, { properties: ["openFile"], filters: SQL_FILE })))?.filePaths[0];
     if (!file) return null;
     if (path.extname(file).toLowerCase() !== ".sql") return { error: "Choose a file that ends in .sql." };
     if (statSync(file).size > SQL_BYTES) return { error: "This file is larger than 1 MB. Open a part of it instead." };

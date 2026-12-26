@@ -1,5 +1,8 @@
 import { APP_NAME } from "./name";
 import type { Desktop } from "../../electron/preload";
+import type { Facts } from "../ask/scope";
+import type { Context, Loaded } from "../sources/context";
+import type { Suggestion } from "../sources/suggesting";
 import type { Cell, Message, Result, Rows, Step, Match, SendTo, Vote } from "./nlsql/types";
 
 declare global {
@@ -29,14 +32,20 @@ export interface Datasource {
   id: string; name: string; connector: Connector; status: "Connected" | "Error" | "Needs attention"; /** Its saved password does not open. */ locked: boolean; statusMessage: string | null;
   location: string; currency: string; llmConfigId: string | null; /** Databases that the SQL Editor may only read; "" is the source's own. */ readOnly: string[];
   tablesSelected: number; tablesTotal: number; columnsCount: number; rowsApprox: number; semanticCoverage: number; verifiedQueries: number;
+  /** Those with selected tables (MongoDB: databases). */ schemas: { name: string; tables: number }[];
   queries7d: number; serverVersion: string | null; lastSyncedAt: string | null; createdAt: string; updatedAt: string;
   enrichError?: string | null;
 }
 
+/** A saved connection that leads to another database. `stayed`: the tables that both have and that stay selected; `back`: those from the last time it was connected to this one. */
+export interface Moved { database: string; stayed: number; back: number }
+/** What is different since the tables were last read. */
+export interface Changes { new: string[]; gone: string[]; columns: { table: string; new: string[]; gone: string[] }[] }
+
 /** What "Describe with AI" added, already saved. complete: nothing is left without a description. */
 export interface Described extends DatasourceDetail { described: { table: string; itself: boolean; columns: string[] }[]; complete: boolean }
 
-export interface FileItem { path: string; file: string; sheet: string | null; delimiter: string | null; encoding: string | null; table: string }
+export interface FileItem { path: string; file: string; sheet: string | null; delimiter: string | null; encoding: string | null; table: string; /** To load it. new: refused when the table is there. add: its rows go into the table. Empty: it replaces the table. */ mode?: "" | "new" | "add"; /** The same for the same content. */ hash?: string | null; /** The same for the same columns; null when their names say nothing. */ key?: string | null }
 
 export interface DatasourceDetail extends Datasource {
   connection: Partial<Connection> & { sources?: FileItem[] };
@@ -54,7 +63,8 @@ export interface FilePreview extends FileItem {
 
 export interface TableInfo {
   id: string; schema: string; name: string; kind: "table" | "view" | "collection"; rowCount: number | null; comment: string;
-  columns: { name: string; nativeType: string; dataType: string; isPrimaryKey: boolean; foreignKey: { table: string; column: string } | null }[];
+  columns: { name: string; nativeType: string; dataType: string; isPrimaryKey: boolean; foreignKey: { table: string; column: string } | null; comment?: string }[];
+  /** false: only its name is known so far. api.fields() reads the rest. */ read?: boolean;
 }
 
 export interface Schema { dialect: "postgres" | "mysql" | "tsql" | "duckdb" | "mongodb"; defaultSchema: string; /** Empty where a database has no schemas inside. */ schemas: { name: string; system: boolean }[]; tables: TableInfo[] }
@@ -173,25 +183,35 @@ export const api = {
     call<ServerDatabase[]>("POST", "/connections/databases", { connector, connection, datasourceId }),
   readSchema: (connector: Connector, connection: Partial<Connection>, datasourceId?: string) =>
     call<{ defaultSchema: string; tables: TableInfo[] }>("POST", "/connections/schema", { connector, connection, datasourceId }),
-  createSource: (b: { name: string; connector: Connector; connection: Partial<Connection>; tables: string[]; enrich: boolean; settings: Settings }) =>
+  createSource: (b: { name: string; connector: Connector; connection: Partial<Connection>; /** None: they are selected afterwards. */ tables: string[]; enrich: boolean; settings: Settings; /** For the SQL Editor. */ readOnly?: boolean }) =>
     call<Datasource>("POST", "/datasources", b),
   createFromFiles: (b: { name: string; items: FileItem[]; enrich: boolean; settings: Settings }) => call<Datasource>("POST", "/datasources/files", b),
   createSample: () => call<Datasource>("POST", "/datasources/sample"),
-  updateSource: (id: string, b: { name?: string; connection?: Partial<Connection>; tables?: string[]; enrich?: boolean; semanticYaml?: string; settings?: Settings }) =>
-    call<DatasourceDetail>("PATCH", ds(id), b),
-  describe: (id: string, runId: string) => call<Described>("POST", `${ds(id)}/describe`, { runId }),
+  updateSource: (id: string, b: { name?: string; connection?: Partial<Connection>; settings?: Settings; /** The person agreed that another database does not use everything that was written. Without it the engine asks: LEAVES_TEXT. */ leave?: boolean }) =>
+    call<DatasourceDetail & { moved: Moved | null }>("PATCH", ds(id), b),
+  /** Tables with their descriptions, terms and rules, for the form and as text. */
+  context: (id: string) => call<Loaded>("GET", `${ds(id)}/context`),
+  /** `saved`: the text that the person started from; another one there now is a CONFLICT. `base`: the text to save, or with
+   *  `context` the one that the form was filled from. `lose`: they agreed that comments go. Without it the engine asks: LOSES_COMMENTS. */
+  saveContext: (id: string, b: { saved: string; base: string; context?: Context; lose?: boolean }) => call<DatasourceDetail>("PUT", `${ds(id)}/context`, b),
+  /** What is described and linked, schema by schema. */
+  schemaFacts: (id: string) => call<Facts>("GET", `${ds(id)}/schema-facts`),
+  contextFromText: (id: string, text: string) => call<Pick<Loaded, "text" | "context">>("POST", `${ds(id)}/context/form`, { text }),
+  contextAsText: (id: string, base: string, context: Context, lose = false) => call<{ text: string }>("POST", `${ds(id)}/context/text`, { base, context, lose }),
+  /** At most 40 tables: that is one request to the AI. */
+  describe: (id: string, runId: string, tables: string[]) => call<Described>("POST", `${ds(id)}/describe`, { runId, tables }),
   updateFiles: (id: string, b: { items?: FileItem[]; remove?: string[]; enrich?: boolean; lose?: string[] }) => call<DatasourceDetail>("POST", `${ds(id)}/files`, b),
   /** `lose`: the tables whose changes from the SQL Editor the person agreed to lose. Without it the engine asks: WOULD_LOSE. */
-  refreshSource: (id: string, lose: string[] = []) => call<DatasourceDetail>("POST", `${ds(id)}/refresh`, { lose }),
+  refreshSource: (id: string, lose: string[] = []) => call<DatasourceDetail & { changes?: Changes; /** MongoDB: "/admin" in a string of before now means every database. */ moved?: Moved | null }>("POST", `${ds(id)}/refresh`, { lose }),
   undoLoad: (id: string, lose: string[]) => call<DatasourceDetail>("POST", `${ds(id)}/undo-load`, { lose }),
   deleteSource: (id: string) => call<void>("DELETE", ds(id)),
   previewFile: (path: string, taken: string[], delimiter?: string, encoding?: string) =>
     call<FilePreview[]>("POST", "/files/preview", { path, taken, delimiter, encoding }),
 
   /** Starter questions, made without the AI. */
-  suggestions: (id: string) => call<Starters>("GET", `${ds(id)}/suggestions`),
+  suggestions: (id: string, schemas: string[] = []) => call<Starters>("GET", `${ds(id)}/suggestions?${new URLSearchParams(schemas.map((s) => ["schemas", s]))}`),
   /** Asks the AI for them. The engine keeps them. */
-  suggest: (id: string, runId: string) => call<Starters>("POST", `${ds(id)}/suggestions`, { runId }),
+  suggest: (id: string, runId: string, schemas: string[] = []) => call<Starters>("POST", `${ds(id)}/suggestions`, { runId, schemas }),
   quality: (source = "") => call<QualityPage>("GET", `/quality?${new URLSearchParams({ source })}`),
   resolveAnswer: (chat: string, id: string, resolved: boolean) => call<void>("POST", "/quality/resolved", { chat, id, resolved }),
   verify: (id: string, question: string, sql: string, replaces = "") => call<void>("POST", `${ds(id)}/verified`, { question, sql, replaces }),
@@ -201,6 +221,9 @@ export const api = {
   /** Asks the AI. */
   testVerified: (id: string, question: string, runId: string) => call<VerifiedTest>("POST", `${ds(id)}/verified/test`, { question, runId }),
   addHint: (id: string, text: string) => call<void>("POST", `${ds(id)}/hints`, { text }),
+  /** Asks the AI. Nothing is saved, and what does not work is left out. */
+  suggestTerms: (id: string, runId: string, schemas: string[]) => call<{ terms: Suggestion[]; dropped: number }>("POST", `${ds(id)}/terms/suggest`, { runId, schemas }),
+  setTerm: (id: string, b: { name: string; description: string; sql: string; tables: string[]; /** Its name before. */ replaces?: string }) => call<void>("PUT", `${ds(id)}/terms`, b),
   cancel: (runId: string) => call<void>("POST", `/cancel/${runId}`),
 
   chats: (q = "") => call<Chat[]>("GET", `/conversations?q=${encodeURIComponent(q)}`),
@@ -211,6 +234,7 @@ export const api = {
 
   databases: (id: string, refresh = false) => call<Database[]>("GET", `${ds(id)}/databases?refresh=${refresh}`),
   schema: (id: string, { refresh = false, database = "", system = "" } = {}) => call<Schema>("GET", `${ds(id)}/schema?${new URLSearchParams({ refresh: String(refresh), database, system })}`),
+  fields: (id: string, table: string, database = "") => call<TableInfo>("GET", `${ds(id)}/fields?${new URLSearchParams({ table, database })}`),
   setReadOnly: (id: string, database: string, on: boolean) => call<DatasourceDetail>("POST", `${ds(id)}/read-only`, { database, on }),
   /** `at`: only the statement at this place in the text. */
   run: (id: string, b: { sql: string; at?: number; runId: string; maxRows: number } & RunsIn & Partial<Agreed>) => call<RunAnswer>("POST", `${ds(id)}/run`, b),
@@ -222,7 +246,7 @@ export const api = {
   definition: (id: string, routine: string, database = "") => call<{ create: string }>("GET", `${ds(id)}/definition?${new URLSearchParams({ id: routine, database })}`),
   tableRows: (id: string, b: { database?: string; schema: string; name: string; maxRows: number; runId: string }) => call<EditableRows>("POST", `${ds(id)}/table-rows`, b),
   editRows: (id: string, b: { database?: string; schema: string; name: string; edits: RowEdit[]; runId: string } & Partial<Agreed>) => call<RunAnswer>("POST", `${ds(id)}/edits`, b),
-  assist: (id: string, b: { action: "write" | "explain" | "fix"; sql?: string; prompt?: string; error?: string; runId: string }) =>
+  assist: (id: string, b: { action: "write" | "explain" | "fix"; sql?: string; prompt?: string; error?: string; schemas?: string[]; runId: string }) =>
     call<{ sql: string | null; text: string }>("POST", `${ds(id)}/assist`, b),
   history: (id: string) => call<HistoryEntry[]>("GET", `${ds(id)}/history`),
   saved: (id: string) => call<SavedQuery[]>("GET", `${ds(id)}/saved`),
@@ -262,7 +286,7 @@ async function* events(path: string, body: unknown) {
 }
 
 /** Asks a question. `onStep` hears each step of an investigation as it finishes. */
-export async function ask(id: string, b: { question: string; history: Turn[]; others: string[]; sendTo?: SendTo; mode: "quick" | "agent"; runId: string }, onStep: (s: Step) => void): Promise<Result> {
+export async function ask(id: string, b: { question: string; history: Turn[]; others: string[]; sendTo?: SendTo; /** By source: those the person confirmed. The engine refuses a source with several without it. */ schemas: Record<string, string[]>; mode: "quick" | "agent"; runId: string }, onStep: (s: Step) => void): Promise<Result> {
   for await (const ev of events(`${ds(id)}/ask`, b)) {
     if (ev.type === "step") onStep(ev.step);
     else return ev.result;

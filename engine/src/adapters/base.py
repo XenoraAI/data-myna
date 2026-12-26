@@ -100,7 +100,8 @@ def resolve_and_reach(host: str, port: int, timeout: int, steps: dict[str, Step]
     s = steps["net"]
     t0 = time.perf_counter()
     try:
-        socket.create_connection((host, port), timeout=timeout).close()
+        with socket.create_connection((host, port), timeout=timeout) as sock:  # tries every address of the name
+            steps["dns"].detail = sock.getpeername()[0]
         s.state = "passed"
     except OSError as e:
         s.state, s.detail = "failed", str(e)
@@ -167,18 +168,33 @@ _NETWORK_ERRORS = ("can't connect to mysql server", "timed out", "timeout expire
                    "could not translate host name", "no route to host", "network is unreachable")
 
 
+# The names are those of the connection form (src/sources/connection-form.tsx).
+_TLS_OPTION = 'Under Security options, set "Encrypted connection (TLS)" to '
+NO_TLS_HINT = (_TLS_OPTION + '"Never". Then nothing is encrypted on the way, so do this only for a server on this computer or in a '
+               "network that you trust. If the connection string itself asks for encryption, change it there.")
+ONLY_TLS_HINT = _TLS_OPTION + '"Always". If the connection string itself turns encryption off, change it there.'
+
+
+def tls_step(step: Step, on: bool) -> None:
+    step.state = "passed" if on else "warning"
+    step.detail = None if on else "TLS is off. Credentials and results travel unencrypted."
+
+
 def tls_hint(msg: str) -> str:
     m = msg.lower()
+    if "does not support ssl" in m or "server doesn't support it" in m or "not supported by server" in m:
+        return "This server does not offer encryption. " + NO_TLS_HINT
     if "no encryption" in m or "insecure transport" in m or "required by server" in m:
-        return "This server only accepts encrypted connections. Set SSL mode to Require."
+        return "This server only accepts encrypted connections. " + ONLY_TLS_HINT
     if "client certificate" in m:
         return "This server asks for a client certificate. Sign in with a certificate it trusts."
     if "hostname mismatch" in m or "does not match host" in m or "not valid for" in m:
-        return ("The server certificate is for another host name. Use that host name, or choose Verify CA "
-                "(Google Cloud SQL by IP address needs this).")
+        return ("The server certificate is for another host name. Use that host name, or choose "
+                "\"Always, and check the certificate\" (Google Cloud SQL by IP address needs this).")
     if "verify failed" in m or "self-signed" in m or "self signed" in m:
-        return "Upload the CA certificate of your database provider (AWS: global-bundle.pem, Cloud SQL: server-ca.pem)."
-    return "Check that the server accepts TLS, or try SSL mode 'prefer'."
+        return ("Under Security options, paste the CA certificate of your database provider or of whoever set up the server "
+                "(AWS: global-bundle.pem, Cloud SQL: server-ca.pem).")
+    return "Check that the server accepts TLS. " + _TLS_OPTION + '"Use it if the server offers it" to go without where it does not.'
 
 
 def json_safe(v):
@@ -261,6 +277,10 @@ class SqlAdapter(DatabaseAdapter):
         db = self.database or (c.mode == "uri" and c.chosen_database)
         return (*out[:2], db, *out[3:]) if db else out
 
+    def place(self) -> str:
+        host, port, db = self.target()[:3]
+        return f"{host.lower()}:{port}/{db}/{self.default_schema()}"
+
     def nameless(self) -> bool:
         return not self.target()[2]
 
@@ -290,11 +310,11 @@ class SqlAdapter(DatabaseAdapter):
         mode = uri if uri in _SSL_MODES and not c.ssl_mode.startswith("verify") else c.ssl_mode
         if c.x509 and mode in ("disable", "prefer"):
             mode = "require"  # a certificate only exists inside TLS
-        if c.ca_cert and mode == "require":
-            mode = "verify-ca"  # same as libpq: a CA is there to be checked
+        if c.ca_cert and mode in ("prefer", "require"):
+            mode = "verify-ca"  # a CA is there to be checked
         if mode == "verify-ca" and not c.ca_cert:
-            raise ConnectorError("CA_REQUIRED", "Verify CA needs the server's CA certificate.",
-                                 "Upload it, or choose Verify full to use the public certificate authorities.")
+            raise ConnectorError("CA_REQUIRED", "To check the certificate, the app needs the server's CA certificate.",
+                                 'Paste it, or choose "Always, and check certificate and host name" to use the public certificate authorities.')
         return mode
 
     def run_user_query(self, cur, query: str, params=None) -> None:
@@ -404,9 +424,7 @@ class SqlAdapter(DatabaseAdapter):
                     cur = conn.cursor()
                     # TLS
                     tls_on = self.tls_in_use(conn, cur)
-                    s = steps["tls"]
-                    s.state = "passed" if tls_on else "warning"
-                    s.detail = None if tls_on else "TLS is off. Credentials and results travel unencrypted."
+                    tls_step(steps["tls"], tls_on)
                     # version
                     cur.execute(self.version_sql)
                     result.serverVersion = self.pretty_version(str(list(cur.fetchone().values())[0]))

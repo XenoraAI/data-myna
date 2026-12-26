@@ -13,7 +13,7 @@ export function Thumbs({ vote, onVote }: { vote?: Vote; onVote: (v?: Vote) => vo
 }
 
 /** What a vote leads to: a verified question after a good one, the reason after a bad one. `source`: unset when its query can't be saved. */
-export function AfterVote({ vote, onVote, question, sql, source, chat, id }: { vote: Vote; onVote: (v?: Vote) => void; question: string; sql?: string; source?: string; chat: string; id: string }) {
+export function AfterVote({ vote, onVote, question, sql, source, onTerm, chat, id }: { vote: Vote; onVote: (v?: Vote) => void; question: string; sql?: string; source?: string; /** Set when the answer calculated something. */ onTerm?: () => void; chat: string; id: string }) {
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState(vote.note ?? "");
   const good = vote.value === 1;
@@ -34,6 +34,7 @@ export function AfterVote({ vote, onVote, question, sql, source, chat, id }: { v
       <Input aria-label="Note" placeholder="Add a note, if you like" maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} onBlur={keepNote} onKeyDown={(e) => { if (e.key === "Enter") keepNote(); }} />
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
         {source && (vote.saved ? saved : <Button small onClick={() => setSaving(true)}>Correct the query</Button>)}
+        {onTerm && !vote.saved && <Button small onClick={onTerm}>Set the term</Button>}
         This stays on your computer. You find the answer again under Quality.
       </div>
       {dialog}

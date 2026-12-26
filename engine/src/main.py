@@ -32,6 +32,7 @@ from common.logger import get_logger
 from domain.errors import ConnectorError
 from repository import db
 from routers import ask, conversations, datasources, editor, quality, settings
+from semantic import old_marks
 
 # The page keeps its saved tabs under this address, so it has the app's first name for good.
 ORIGINS = ["app://app"] + ([o] if (o := os.getenv("DM_DEV_ORIGIN")) else [])
@@ -86,6 +87,7 @@ def serve(repair: str = "") -> None:
         logger.error("the app's database: %s", e)
         print(json.dumps({"problem": _problem(e)}), flush=True)
         return
+    old_marks.remove()
     threading.Thread(target=db.keep_copies, daemon=True).start()
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))

@@ -3,6 +3,9 @@ import { openSearchPanel } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SourcePicker } from "@/ask/composer";
+import { SchemaChip, SchemaStep } from "@/ask/schema-step";
+import { inWords, look, several } from "@/ask/scope";
+import type { Scope, Scopes } from "@/lib/nlsql/types";
 import { api, toError, uid, type ApiError, type SavedQuery, type Statement } from "@/lib/api";
 import { ai, chats, currentSource, loadSources, newQuery, sources, toast, toastError, view as screen } from "@/lib/state";
 import { createSavedStore } from "@/lib/store";
@@ -21,6 +24,7 @@ import { showSystem } from "./tree";
 interface Tab { id: string; name: string; source: string; sql: string; savedId?: string; savedSql?: string; chat?: string; /* where the query came from */
   shows?: { schema: string; name: string; sql: string }; /* the "Show rows" query of one table: its rows can be edited */
   database?: string; schema?: string; /* where it runs, see Place; missing in tabs saved by older versions */
+  scope?: Scope; /* the schemas that Ask AI may use in this tab, once confirmed */
   object?: DbObject; /* shown instead of a query */ }
 const tabs = createSavedStore<{ list: Tab[]; active: string }>("editor-tabs", { list: [], active: "" });
 const split = createSavedStore("editor-split", 44); // percent of the height for the query
@@ -67,6 +71,9 @@ export function EditorScreen({ shown }: { shown: boolean }) {
   const system = showSystem.use();
   const [turningOff, setTurningOff] = useState(false);
   const [prompt, setPrompt] = useState("");
+  const [step, setStep] = useState<{ tab: string; then?: "write" | "fix" }>(); // choosing the schemas for Ask AI
+  const [focus, setFocus] = useState(0);
+  const choose = (then?: "write" | "fix") => { setStep({ tab: active, then }); setFocus((n) => n + 1); };
   const [closing, setClosing] = useState<Tab>();
   const [catalog, setCatalog] = useState(0); // goes up when tables, views or routines may have changed
   const { send, dialog } = useConfirmedRun();
@@ -100,9 +107,19 @@ export function EditorScreen({ shown }: { shown: boolean }) {
   // lastSyncedAt: a changed connection or new files bring other tables.
   const synced = source?.lastSyncedAt;
   const lastSync = useRef(new Map<string, string | null | undefined>());
+  const lastPlace = useRef(new Map<string, string>());
   useEffect(() => {
     if (!shown || !source) return;
     const changed = lastSync.current.has(source.id) && lastSync.current.get(source.id) !== synced;
+    if (source.connector !== "files" && lastPlace.current.get(source.id) !== source.location) {
+      if (lastPlace.current.has(source.id)) {
+        // Rows of the database before must not look like, or be edited as, rows of this one. The SQL stays.
+        const moved = open.filter((t) => t.source === source.id && !t.database).map((t) => t.id);
+        setRuns((r) => Object.fromEntries(Object.entries(r).filter(([id]) => !moved.includes(id))));
+        toast(`${source.name} is connected to ${source.location} now. Its tabs run there.`);
+      }
+      lastPlace.current.set(source.id, source.location);
+    }
     lastSync.current.set(source.id, synced);
     if (changed) void load(source.id);
     else { void readDatabases(source.id); void readCatalog(source.id, place.database); }
@@ -219,8 +236,9 @@ export function EditorScreen({ shown }: { shown: boolean }) {
     } catch (e) { toastError(e); }
   }
 
-  async function assist(action: "write" | "explain" | "fix") {
+  async function assist(action: "write" | "explain" | "fix", scope = tab!.scope) {
     if (busy || !code.current) return;
+    if (action === "write" && source && look(source, scope).need) { choose(action); return; }
     const runId = uid();
     // A fix is for the statement that failed; the others in the tab stay as they are.
     const bad = action === "fix" ? shownResult : undefined;
@@ -230,7 +248,7 @@ export function EditorScreen({ shown }: { shown: boolean }) {
     const problem = bad?.error ?? run.error;
     setRun(id, { runId, kind: "ai", started: Date.now(), note: undefined });
     try {
-      const out = await api.assist(tab!.source, { action, sql, prompt, error: problem ? `${problem.message} ${problem.hint ?? ""}` : undefined, runId });
+      const out = await api.assist(tab!.source, { action, sql, prompt, schemas: source && several(source) ? scope?.use : undefined, error: problem ? `${problem.message} ${problem.hint ?? ""}` : undefined, runId });
       // The answer goes into the editor as one step, so one undo brings the old text back.
       if (out.sql) {
         const start = only ? from : 0;
@@ -245,7 +263,10 @@ export function EditorScreen({ shown }: { shown: boolean }) {
         setPrompt("");
       }
       setRun(id, { runId: undefined, note: out.text || (out.sql ? "Here is the query. Check it, then run it." : ""), ...(out.sql ? { error: undefined, results: undefined } : {}) });
-    } catch (e) { setRun(id, { runId: undefined, results: undefined, error: toError(e) }); }
+    } catch (e) {
+      if (toError(e).code === "CHOOSE_SCHEMAS" && action === "fix") { setRun(id, { runId: undefined }); choose(action); return; } // the query does not say which
+      setRun(id, { runId: undefined, results: undefined, error: toError(e) });
+    }
   }
 
   function close(t: Tab, sure = false) {
@@ -288,10 +309,11 @@ export function EditorScreen({ shown }: { shown: boolean }) {
   };
 
   const own = known.find((d) => d.own)?.name;
-  const database = place.database || own || source?.name || "";
+  const database = place.database || own || (mongo && known.length ? "All databases" : source?.name) || "";
   const never = source ? cannotChange(source.connector) : "";
   const readOnly = !!never || (!!source && isReadOnly(source, place.database!));
-  const elsewhere = !!place.database || !!place.schema; // AI knows only the source's own place
+  const all = mongo && !!known.length && !own; // the source uses every database, and a query of the AI names its own
+  const elsewhere = !all && (!!place.database || !!place.schema); // AI knows only the source's own place
   const names = found?.schemas.filter((s) => !s.system || system || s.name === place.schema)
     .sort((a, b) => Number(b.name === found.defaultSchema) - Number(a.name === found.defaultSchema)) ?? [];
   const badge = source && (readOnly ? (
@@ -303,6 +325,7 @@ export function EditorScreen({ shown }: { shown: boolean }) {
     }} /></span>
   ));
   const dialect = schema?.dialect ?? "postgres";
+  const scopes: Scopes = source && tab.scope ? { [source.id]: tab.scope } : {};
   const saveNow = () => (tab.savedId ? void save(tab.name) : setSaving(tab.name));
   const keys = window.desktop.platform === "darwin" ? "⌘" : "Ctrl+";
   return (
@@ -310,7 +333,7 @@ export function EditorScreen({ shown }: { shown: boolean }) {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); if (!tab.object && tab.sql.trim()) saveNow(); }
     }}>
       <div className="flex w-[280px] shrink-0 flex-col border-r">
-        <Header part="left" line><div className="min-w-0 flex-1 [&>button]:max-w-full"><SourcePicker list={list} value={tab.source} onChange={(s) => { if (s === tab.source) return; move({ source: s, database: "", schema: "" }); patch(id, { savedId: undefined, savedSql: undefined }); currentSource.set(s); }} /></div>
+        <Header part="left" line><div className="min-w-0 flex-1 [&>button]:max-w-full"><SourcePicker list={list} value={tab.source} onChange={(s) => { if (s === tab.source) return; move({ source: s, database: "", schema: "" }); patch(id, { savedId: undefined, savedSql: undefined, scope: undefined }); setStep(undefined); currentSource.set(s); }} /></div>
           {!known.length && badge}
         </Header>
         {known.length > 0 && <div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-3">
@@ -318,7 +341,7 @@ export function EditorScreen({ shown }: { shown: boolean }) {
             className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-hover disabled:hover:bg-transparent"><Database className="size-3.5 shrink-0 text-muted" />
             <span className="truncate">{database}{source?.connector === "postgres" && schema && <span className="text-muted"> / {schema.defaultSchema}</span>}</span><ChevronDown className="size-3 shrink-0 text-muted" /></button>}
             groups={[{ heading: source?.connector === "postgres" ? `Schema in ${database}` : "", items: source?.connector === "postgres" ? names.map((s) => ({ label: s.name, note: !place.database && s.name === found!.defaultSchema ? "default" : undefined, checked: s.name === schema!.defaultSchema, onSelect: () => move({ ...place, schema: s.name === found!.defaultSchema ? "" : s.name }) })) : [] },
-              { heading: "Database", items: known.filter((d) => !d.system || system || d.own || d.name === place.database).sort((a, b) => Number(b.own) - Number(a.own)).map((d) => ({ label: d.name, note: d.own ? "default" : undefined, checked: d.name === database, onSelect: () => move({ database: d.own ? "" : d.name, schema: "" }) })) }]} />
+              { heading: "Database", items: [...(all ? [{ label: "All databases", note: "default", checked: !place.database, onSelect: () => move({ database: "", schema: "" }) }] : []), ...known.filter((d) => !d.system || system || d.own || d.name === place.database).sort((a, b) => Number(b.own) - Number(a.own)).map((d) => ({ label: d.name, note: d.own ? "default" : undefined, checked: d.name === database, onSelect: () => move({ database: d.own ? "" : d.name, schema: "" }) }))] }]} />
           {badge}
         </div>}
         {source ? <Panel source={source} place={place} version={version} catalog={catalog} onRefresh={() => load(source.id)} onOpen={openQuery} onObject={openObject}
@@ -354,16 +377,18 @@ export function EditorScreen({ shown }: { shown: boolean }) {
               </div>
             ))}
           </div>
-          <IconButton label="New query" icon={Plus} onClick={() => addTab(tab.source, "", place)} />
+          <IconButton label="New query" icon={Plus} onClick={() => (source ? addTab(tab.source, "", place) : addTab(picked ?? tab.source))} />
           <Button small icon={MessageSquare} className="ml-auto" onClick={goToChat}>{from ? "Back to chat" : "Ask in chat"}</Button>
         </Header>
 
         {tab.object ? <div className="min-h-0 flex-1"><StructureView key={id} source={tab.source} object={tab.object} lang={lang} version={catalog} /></div> : <>
-        <form className="flex h-11 shrink-0 items-center gap-2 border-b px-3" onSubmit={(e) => { e.preventDefault(); if (prompt.trim() && !elsewhere) void assist("write"); }}>
+        <form className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1" onSubmit={(e) => { e.preventDefault(); if (prompt.trim() && !elsewhere) void assist("write"); }}>
           <Sparkles className="size-4 shrink-0 text-accent" />
           <input value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={!hasAi || elsewhere} aria-label="Ask AI" maxLength={4000}
-            placeholder={elsewhere ? `AI writes queries only for ${own ?? "the source's own database"}, in its default schema` : hasAi ? (tab.sql.trim() ? "Ask AI to change this query" : "Ask AI to write a query") : "Add an API key in Settings to let AI write queries"} className="h-full min-w-0 flex-1 bg-transparent outline-none select-text focus-visible:outline-none" />
+            placeholder={elsewhere ? `AI writes queries only for ${own ?? "the source's own database"}, in its default schema` : hasAi ? (tab.sql.trim() ? "Ask AI to change this query" : "Ask AI to write a query") : "Add an API key in Settings to let AI write queries"} className="h-8 min-w-0 flex-[1_1_8rem] bg-transparent outline-none select-text focus-visible:outline-none" />
+          {hasAi && !elsewhere && source && several(source) && <SchemaChip sources={[source]} scopes={scopes} onClick={() => choose()} />}
           {prompt.trim() && !elsewhere && <Button small type="submit" disabled={busy}>{tab.sql.trim() ? "Change" : "Write"}</Button>}
+          <div className="ml-auto flex items-center gap-2">
           <span className="h-4 border-l" />
           <Menu align="end" trigger={<Button small variant="ghost" disabled={busy || !tab.sql.trim()}>Explain<ChevronDown className="size-3" /></Button>} groups={[{ items: [
             { label: "Explain with AI", icon: Sparkles, disabled: !hasAi, onSelect: () => void assist("explain") },
@@ -376,8 +401,15 @@ export function EditorScreen({ shown }: { shown: boolean }) {
           {busy ? <Button small icon={Square} className="w-20" onClick={() => api.cancel(run.runId!).catch(() => {})}>Stop</Button> : <>
             <Button small variant="primary" icon={Play} className="w-20" title={`Runs the selection, or the statement at the cursor (${keys}Enter)`} disabled={!source || !tab.sql.trim()} onClick={() => runNow()}>Run</Button>
             {!mongo && <IconButton label={`Run all (${window.desktop.platform === "darwin" ? "⇧⌘" : "Ctrl+Shift+"}Enter)`} icon={FastForward} disabled={!source || !tab.sql.trim()} onClick={() => runNow(true)} />}</>}
+          </div>
         </form>
 
+        {step?.tab === id && source && several(source) && <div className="max-h-[60%] shrink-0 overflow-y-auto border-b bg-sunken px-3 pt-3">
+          <SchemaStep key={id} at={`tab ${id}`} sources={[source]} was={scopes} start={tab.scope ? undefined : { [source.id]: [schema?.defaultSchema ?? ""] }} waiting={step.then && (step.then === "write" ? prompt : "Fix this query")} focus={focus}
+            onCancel={() => setStep(undefined)} onUse={(now) => { const scope = now[source.id]; patch(id, { scope }); setStep(undefined); if (step.then && (step.then === "fix" || prompt.trim())) void assist(step.then, scope); }} />
+        </div>}
+        {tab.scope && source && step?.tab !== id && !elsewhere && !!look(source, tab.scope).added.length && <p role="status" className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs text-muted">
+          <span>New in {source.name}, and not used by Ask AI in this tab: {inWords(look(source, tab.scope).added)}.</span><Button small onClick={() => choose()}>Change</Button></p>}
         <div className="flex min-h-0 flex-1 flex-col">
           <div style={{ height: `${height}%` }} className="flex shrink-0 flex-col">
             {run.note && (

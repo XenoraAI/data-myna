@@ -7,33 +7,20 @@
       synonyms: [...]
       columns:
         <column>: {description: ..., values: {code: meaning}, joins: other_table.column, pii: mask|exclude|none}
-  metrics:   {<name>: {description, sql, tables: [...]}}
+  metrics:   {<name>: {description, sql, tables: [...]}}   # "terms" in the app. A description or sql, or both
   rules:     [...]
   aliases:   {typed: stored}
   verified_queries: [{question, sql}]
 
 The catalog is the only source of meaning the LLM sees. The live DB supplies names and types,
 and every table/column/join the catalog names is checked against it (validate)."""
+import json
 import re
 
 import yaml
 
 from domain.models import Table
 from security.personal import EXCLUDE, level
-
-# Column names that usually hold personal data. mask = AI may count/filter but never show values.
-PII_RULES = [
-    (re.compile(r"ssn|aadhaar|aadhar|pan_?(no|number)?$|passport|tax_id|national_id|card_?(no|number)|iban|account_?(no|number)|salary|ctc|password|secret|token", re.I), "exclude"),
-    (re.compile(r"e-?mail|phone|mobile|msisdn|dob|birth|address|street|pincode|zip|postal|ip_?addr", re.I), "mask"),
-]
-
-
-def detect_pii(column: str) -> str | None:
-    for rx, action in PII_RULES:
-        if rx.search(column):
-            return action
-    return None
-
 
 class _Flow(dict):
     """Dumped on one line, so a table reads like a list of columns."""
@@ -54,7 +41,8 @@ _Dumper.add_representer(_Flow, lambda d, v: d.represent_mapping("tag:yaml.org,20
 
 HEADER = """# Semantic layer: what the AI reads to understand this data source.
 # Per table:  description, synonyms (words people use), columns
-# Per column: description, values (stored code: meaning), joins (table.column), pii (mask | exclude | none)
+# Per column: description, values (stored code: meaning), joins (table.column)
+#   and, only if you want to keep a column from the AI, pii (mask: no values | exclude: not at all)
 # metrics: named business formulas. rules: definitions that apply to every question.
 # verified_queries: known-correct question/SQL pairs the AI reuses.
 """
@@ -69,12 +57,17 @@ def _key_for_id(table_id: str, default_schema: str) -> str:
     return name if schema == default_schema else table_id
 
 
+def schema_of(key: str, default_schema: str) -> str:
+    return key.partition(".")[0] if "." in key else default_schema
+
+
 def draft(tables: list[Table], selected: list[str], default_schema: str, database: str,
-          values_for=None) -> dict:
+          values_for=None, with_: list[str] = ()) -> dict:
     """First draft from the live schema: comments become descriptions, foreign keys become joins,
-    low-cardinality text columns get their values listed. values_for(table, column) -> list|None."""
+    low-cardinality text columns get their values listed. values_for(table, column) -> list|None.
+    with_: tables that are selected already, for the joins."""
     chosen = [t for t in tables if t.id in set(selected)]
-    chosen_ids = {t.id for t in chosen}
+    chosen_ids = {t.id for t in chosen} | set(with_)
     out_tables: dict = {}
     for t in chosen:
         cols: dict = {}
@@ -82,10 +75,7 @@ def draft(tables: list[Table], selected: list[str], default_schema: str, databas
             spec: dict = {"description": c.comment or ("Primary key" if c.isPrimaryKey else "")}
             if c.foreignKey and c.foreignKey["table"] in chosen_ids:
                 spec["joins"] = f"{_key_for_id(c.foreignKey['table'], default_schema)}.{c.foreignKey['column']}"
-            pii = detect_pii(c.name)
-            if pii:
-                spec["pii"] = pii
-            if values_for and not pii and c.dataType == "text" and not c.isPrimaryKey and not c.foreignKey:
+            if values_for and c.dataType == "text" and not c.isPrimaryKey and not c.foreignKey:
                 vals = values_for(t, c.name)
                 if vals and len(vals) >= 2:
                     spec["values"] = {v: "" for v in vals}
@@ -111,12 +101,196 @@ def merge(new: dict, old: dict) -> dict:
     return {**new, **{k: v for k, v in old.items() if k not in ("tables", "database")}}
 
 
+def _joins_that_hold(tables: dict) -> None:
+    for spec in tables.values():
+        for c, cs in (spec.get("columns") or {}).items():
+            if cs and cs.get("joins"):
+                t, _, col = str(cs["joins"]).rpartition(".")
+                if col not in ((tables.get(t) or {}).get("columns") or {}):
+                    spec["columns"][c] = {k: v for k, v in cs.items() if k != "joins"}
+
+
+def join_new(cat: dict, live: list[Table], default_schema: str, new: list[str]) -> None:
+    """Foreign keys that lead to the tables in `new`, which were just selected."""
+    for t in live:
+        cols = (cat["tables"].get(table_key(t, default_schema)) or {}).get("columns") or {}
+        for c in t.columns:
+            if c.foreignKey and c.name in cols and not (cols[c.name] or {}).get("joins") and (to := _key_for_id(c.foreignKey["table"], default_schema)) in new:
+                cols[c.name] = {**(cols[c.name] or {}), "joins": f"{to}.{c.foreignKey['column']}"}
+
+
+def present(cat: dict, live: list[Table], default_schema: str) -> dict:
+    """Without the tables and columns that the database no longer has. The saved text keeps them."""
+    there = {table_key(t, default_schema): {c.name for c in t.columns} for t in live}
+    tables = {k: {**(s or {}), "columns": {c: cs for c, cs in ((s or {}).get("columns") or {}).items() if c in there[k]}}
+              for k, s in cat["tables"].items() if k in there}
+    _joins_that_hold(tables)
+    return {**cat, "tables": tables}
+
+
+def same_tables(cat: dict, live: list[Table], default_schema: str, loose: bool = False) -> list[str]:
+    """The ids of the tables of this catalog that another database has too: the same name, with every column that is
+    documented. loose: most of them, for MongoDB, where fields are known from a sample only."""
+    out = []
+    for t in live:
+        key = table_key(t, default_schema)
+        if key in cat["tables"]:
+            cols = set((cat["tables"][key] or {}).get("columns") or {})
+            missing = len(cols - {c.name for c in t.columns})
+            if not missing or (loose and missing < len(cols) / 2):
+                out.append(t.id)
+    return out
+
+
+def _names(text, names) -> bool:
+    return any(re.search(rf"(?<!\w){re.escape(form)}(?!\w)", str(text or ""), re.I)
+               for n in names for form in {n.rpartition(".")[2], n.rpartition(".")[2].replace("_", " ")})
+
+
+def carry(old: dict, fresh: dict) -> dict:
+    """What `old`, the context of another database, says about the tables of `fresh`, a draft of those that both have.
+    Values are read from the data, so from the old ones only those with a meaning stay. What names another table goes."""
+    tables = {}
+    for key, spec in fresh["tables"].items():
+        was = old["tables"].get(key) or {}
+        cols = {}
+        for c, cs in spec["columns"].items():
+            before = (was.get("columns") or {}).get(c) or {}
+            values = {**(cs.get("values") or {}), **{k: v for k, v in (before.get("values") or {}).items() if v}}
+            cols[c] = {k: v for k, v in {**cs, **before, "values": values}.items() if k != "values" or v}
+        tables[key] = {**spec, **was, "columns": cols}
+    _joins_that_hold(tables)
+    gone = [k for k in old["tables"] if k not in tables]
+    here = {c.lower() for s in tables.values() for c in s["columns"]}
+    lost = {c for k in gone for c in ((old["tables"][k] or {}).get("columns") or {}) if c.lower() not in here}
+
+    def holds(m) -> bool:
+        m = m if isinstance(m, dict) else {}
+        return set(m.get("tables") or []) <= set(tables) and not (_names(m["sql"], [*named, *lost]) if m.get("sql") else _names(m.get("description"), named))
+
+    kept = {k: v for k, v in old.items() if k not in ("tables", "database")}
+    bare = {k.rpartition(".")[2] for k in tables}
+    named = [k for k in gone if k.rpartition(".")[2] not in bare]
+    kept["rules"] = [r for r in kept.get("rules") or [] if not _names(r, named)]
+    kept["metrics"] = {k: m for k, m in (kept.get("metrics") or {}).items() if holds(m)}
+    return {**fresh, **{k: v for k, v in kept.items() if v}, "tables": tables}
+
+
+def within(cat: dict, keys: set[str]) -> dict:
+    """The catalog with only these tables, and with the joins, terms and rules that do without the others. A rule, or a term
+    in plain words, goes only when it names a left-out table and nothing that stays."""
+    tables = {k: {**(s or {}), "columns": {c: cs or {} for c, cs in ((s or {}).get("columns") or {}).items()}} for k, s in cat["tables"].items() if k in keys}
+    out = carry(cat, {**({"database": cat["database"]} if "database" in cat else {}), "tables": tables})
+    stays = {*tables, *(c for s in tables.values() for c in s["columns"])}
+    rules = [r for r in cat.get("rules") or [] if r in (out.get("rules") or []) or _names(r, stays)]
+    kept = out.get("metrics") or {}
+    terms = {k: m for k, m in (cat.get("metrics") or {}).items() if k in kept or (
+        isinstance(m, dict) and not m.get("sql") and set(m.get("tables") or []) <= set(tables) and _names(m.get("description"), stays))}
+    return {**{k: v for k, v in out.items() if k not in ("rules", "metrics")}, **({"metrics": terms} if terms else {}), **({"rules": rules} if rules else {})}
+
+
+def facts(cat: dict, default_schema: str) -> dict:
+    """How well the tables are described and linked, by schema. For the note where a person chooses schemas."""
+    at = lambda key: schema_of(key, default_schema)  # noqa: E731
+    needs = undescribed(cat)
+    links = {tuple(sorted((at(k), at(to)))) for k, s in cat["tables"].items() for cs in ((s or {}).get("columns") or {}).values()
+             if cs and cs.get("joins") and (to := str(cs["joins"]).rpartition(".")[0]) in cat["tables"]}
+    return {"tables": [{"schema": at(k), "name": k.partition(".")[2] or k, "described": k not in needs} for k in cat["tables"]],
+            "links": sorted([a, b] for a, b in links if a != b)}
+
+
+def rehomed(cat: dict, was: str, now: str) -> dict:
+    """The same MongoDB context for a source that used the database `was` and uses `now`; "" stands for all of them.
+    With all of them, a collection has its database in front and a query names it."""
+    if bool(was) == bool(now):
+        return cat
+    lead = f"{was or now}."
+    name = (lambda k: f"{lead}{k}") if was else (lambda k: str(k).removeprefix(lead))
+
+    def query(sql):
+        try:
+            spec = json.loads(sql) if isinstance(sql, str) else dict(sql)
+            if was:
+                spec = {"database": was, **spec}
+            elif spec.get("database") == now:
+                del spec["database"]
+            return json.dumps(spec, ensure_ascii=False)
+        except (ValueError, TypeError):
+            return sql
+
+    out = {**cat, "tables": {name(k): {**(s or {}), "columns": {c: {**cs, "joins": name(cs["joins"])} if cs and cs.get("joins") else cs
+                                                                for c, cs in ((s or {}).get("columns") or {}).items()}} for k, s in cat["tables"].items()}}
+    if cat.get("metrics"):
+        out["metrics"] = {k: {**m, "tables": [name(t) for t in m["tables"]]} if isinstance(m, dict) and m.get("tables") else m for k, m in cat["metrics"].items()}
+    if cat.get("verified_queries"):
+        out["verified_queries"] = [{**v, "sql": query(v.get("sql"))} for v in cat["verified_queries"]]
+    return out
+
+
+def together(cat: dict, more: dict) -> dict:
+    """`cat`, and what only `more` has."""
+    asked = {same(v["question"]) for v in cat.get("verified_queries") or []}
+    out = {**more, **cat, "tables": {**more["tables"], **cat["tables"]}}
+    out["rules"] = list(dict.fromkeys([*(cat.get("rules") or []), *(more.get("rules") or [])]))
+    out["verified_queries"] = [*(cat.get("verified_queries") or []), *(v for v in more.get("verified_queries") or [] if same(v["question"]) not in asked)]
+    for k in ("metrics", "aliases"):
+        out[k] = {**(more.get(k) or {}), **(cat.get(k) or {})}
+    return {k: v for k, v in out.items() if v or k == "tables"}
+
+
+def left_out(old: dict, new: dict) -> list[str]:
+    """In words, what somebody wrote in `old` and `new` does not have. Empty tables and columns do not count."""
+    def written(spec) -> bool:
+        spec = spec or {}
+        return bool(spec.get("description") or spec.get("synonyms") or any(
+            (cs or {}).get("description") not in (None, "", "Primary key") or (cs or {}).get("pii") for cs in (spec.get("columns") or {}).values()))
+
+    tables = [k for k, s in old["tables"].items() if k not in new["tables"] and written(s)]
+    out = [f"the descriptions of {', '.join(tables[:5])}{f' and {len(tables) - 5} more tables' if len(tables) > 5 else ''}"] if tables else []
+    for key, one, many in (("verified_queries", "verified question", "verified questions"), ("metrics", "term", "terms"), ("rules", "rule", "rules")):
+        if n := len(old.get(key) or []) - len(new.get(key) or []):
+            out.append(f"{n} {one if n == 1 else many}")
+    return out
+
+
+def grown(text: str, before: dict[str, list[str]], live: list[Table], default_schema: str) -> str:
+    """The same business context, with the columns that its tables got since `before` ({table id: columns})."""
+    cat, news = parse(text), draft(live, [t.id for t in live if t.id in before], default_schema, "")["tables"]
+    added = False
+    for t in live:
+        key = table_key(t, default_schema)
+        if key not in cat["tables"] or before.get(t.id) is None:
+            continue
+        spec = cat["tables"][key] = cat["tables"][key] or {}
+        cols = spec["columns"] = spec.get("columns") or {}
+        for c in t.columns:
+            if c.name not in before[t.id] and c.name not in cols:
+                cols[c.name], added = news[key]["columns"][c.name], True
+    if not added:
+        return text
+    _joins_that_hold(cat["tables"])
+    return dump(cat)
+
+
+def styled(cat: dict) -> dict:
+    """Each column on one line."""
+    def table(spec):
+        if not isinstance(spec, dict):
+            return spec
+        cols = spec.get("columns")
+        return {**spec, **({"synonyms": _FlowList(spec["synonyms"])} if isinstance(spec.get("synonyms"), list) else {}),
+                **({"columns": {c: _Flow(cs) if isinstance(cs, dict) else cs for c, cs in cols.items()}} if isinstance(cols, dict) else {})}
+    return {**cat, "tables": {k: table(v) for k, v in (cat.get("tables") or {}).items()}}
+
+
+def write(value: dict) -> str:
+    return yaml.dump(value, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=120, default_flow_style=False)
+
+
 def dump(cat: dict) -> str:
-    out = dict(cat)
-    out["tables"] = {k: {**(v or {}), "synonyms": _FlowList((v or {}).get("synonyms") or []), "columns": {c: _Flow(cs or {}) for c, cs in ((v or {}).get("columns") or {}).items()}}
-                     for k, v in (cat.get("tables") or {}).items()}
-    return HEADER + "\n" + yaml.dump(out, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=120,
-                                     default_flow_style=False)
+    full = {k: {**(v or {}), "synonyms": (v or {}).get("synonyms") or [], "columns": {c: cs or {} for c, cs in ((v or {}).get("columns") or {}).items()}}
+            for k, v in (cat.get("tables") or {}).items()}
+    return HEADER + "\n" + write(styled({**cat, "tables": full}))
 
 
 def parse(text: str) -> dict:
@@ -191,10 +365,13 @@ _KIND = re.compile(r"status|state|type|category|channel|region|city|country|segm
 
 def starters(cat: dict) -> list[dict]:
     """Simple first questions, made from the names of the tables and columns alone: no AI, no look at the data."""
-    topics = []
+    topics, bare = [], [k.rpartition(".")[2] for k in cat.get("tables") or {}]
     for key, spec in (cat.get("tables") or {}).items():
         cols = {c: cs or {} for c, cs in ((spec or {}).get("columns") or {}).items() if not level(cs) and not (cs or {}).get("joins")}
-        table, plain = key.rpartition(".")[2].replace("_", " "), {c: c.replace("_", " ") for c in cols}
+        table = key.rpartition(".")[2].replace("_", " ")
+        if bare.count(key.rpartition(".")[2]) > 1:
+            table += f" in {key.partition('.')[0]}"
+        plain = {c: c.replace("_", " ") for c in cols}
         when = next((c for c in cols if _WHEN.search(c)), None)
         # money in full before a discount, a tax or a count of pieces
         amounts = sorted((c for c in cols if c != when and _HOW_MUCH.search(c) and not cols[c].get("values")),
@@ -204,7 +381,7 @@ def starters(cat: dict) -> list[dict]:
         what = f"{'Average' if re.search('price|score', much) else 'Total'} {much}" if much else f"Number of {table}"
         topics.append({"name": table[:1].upper() + table[1:40], "questions": [
             *([f"{what} by month"] if when else []), *([f"{what} by {kind}"] if kind else []),
-            f"How many {table} are there?" if table.endswith("s") else f"How many rows are in {table}?"]})
+            f"How many {table} are there?" if key.endswith("s") else f"How many rows are in {table}?"]})
     return sorted(topics, key=lambda t: -len(t["questions"]))[:4]
 
 
@@ -235,7 +412,7 @@ class _BlockDumper(yaml.SafeDumper):
 _BlockDumper.add_representer(str, lambda d, v: d.represent_scalar("tag:yaml.org,2002:str", v, style="|" if "\n" in v else None))
 
 
-def _content_end(node, text: str) -> int:
+def content_end(node, text: str) -> int:
     """End of the line holding the node's last value. PyYAML ends a block node at the next token,
     which would take the comments after it too."""
     while not isinstance(node, yaml.ScalarNode) and node.value and not node.flow_style:
@@ -261,6 +438,18 @@ def add_rule(text: str, rule: str) -> str:
     return _changed(text, "rules", lambda v: v == rule, [rule])
 
 
+def with_term(cat: dict, name: str, term: dict, replaces: str = "") -> dict:
+    """The catalog with this term, in the place of the one with the same name or of `replaces`. What else was written there stays."""
+    name, old = " ".join(name.split()), cat.get("metrics") or {}
+    out, put = {}, False
+    for k, m in old.items():
+        if same(k) not in (same(name), same(replaces or name)):
+            out[k] = m
+        elif not put:
+            out[name], put = {**{a: b for a, b in (m or {}).items() if a not in ("description", "sql", "tables")}, **term}, True
+    return {**cat, "metrics": out if put else {**out, name: term}}
+
+
 def _changed(text: str, key: str, drop, new: list) -> str:
     """The same YAML text with the list under `key` changed: without the items that `drop` names, and with the new ones."""
     old = parse(text)
@@ -278,11 +467,11 @@ def _changed(text: str, key: str, drop, new: list) -> str:
         out = f"{text.rstrip()}\n{key}:\n{block(new)}\n"
     elif isinstance(node, yaml.SequenceNode) and not node.flow_style:
         indent = node.start_mark.column
-        end = _content_end(node, text)
+        end = content_end(node, text)
         out = f"{text[:end]}\n{block(new, indent)}{text[end:]}" if new else text
         for item, v in reversed(list(zip(node.value, items))):  # last first, so earlier positions hold
             if v not in kept:
-                out = out[:text.rfind("\n", 0, item.start_mark.index) + 1] + out[_content_end(item, text) + 1:]
+                out = out[:text.rfind("\n", 0, item.start_mark.index) + 1] + out[content_end(item, text) + 1:]
     else:  # [] or [{...}] or nothing after the key: written again as a block, a comment on that line stays there
         end = node.end_mark.index
         nl = text.find("\n", end)
@@ -295,7 +484,7 @@ def _changed(text: str, key: str, drop, new: list) -> str:
     except ValueError:
         ok = False
     if not ok:  # unusual YAML (anchors, odd layout): never save a guess
-        raise ValueError(f"This could not be changed automatically. Change it under {key} on the Business context tab.")
+        raise ValueError(f"This could not be changed automatically. Change it under {key}, with Edit as text in the settings of the data source.")
     return out
 
 
@@ -353,17 +542,17 @@ def validate(text: str, live: list[Table], default_schema: str) -> dict:
     for m, spec in metrics.items():
         spec = spec or {}
         if not isinstance(spec, dict):
-            errors.append(f"metric {m}: must be a map (description, sql, tables)")
+            errors.append(f"term {m}: must be a map (description, sql, tables)")
             continue
-        if not spec.get("sql"):
-            errors.append(f"metric {m} has no sql")
+        if not str(spec.get("sql") or "").strip() and not str(spec.get("description") or "").strip():
+            errors.append(f"term {m} needs a description or sql")
         used = spec.get("tables") or []
         if not isinstance(used, list):
-            errors.append(f"metric {m}: tables must be a list")
+            errors.append(f"term {m}: tables must be a list")
             used = []
         for t in used:
             if t not in cat["tables"]:
-                errors.append(f"metric {m} uses unknown table {t}")
+                errors.append(f"term {m} uses unknown table {t}")
     if cat.get("rules") is not None and not isinstance(cat.get("rules"), list):
         errors.append("rules must be a list")
     if not isinstance(cat.get("aliases") or {}, dict):
@@ -454,7 +643,7 @@ def render(cat: dict, live: list[Table], default_schema: str) -> str:
             if cs.get("joins"):
                 tags.append(f"JOIN {cs['joins']}")
             if level(cs):
-                tags.append("PII: never select raw values, only count/filter")
+                tags.append("HIDDEN VALUES: never select them, only count, filter or match")
             line = f"  {c} {col.nativeType if col else ''}" + (f" [{' '.join(tags)}]" if tags else "")
             if cs.get("description"):
                 line += f"  -- {cs['description']}"
@@ -469,7 +658,7 @@ def glossary(cat: dict) -> str:
     lines = [f"- {r}" for r in cat.get("rules") or []]
     for name, m in (cat.get("metrics") or {}).items():
         m = m or {}
-        lines.append(f"- metric {name}: {m.get('description', '')} = {m.get('sql', '')}")
+        lines.append(f"- metric {name}: {m.get('description', '')} = {m['sql']}" if m.get("sql") else f"- \"{name}\" means: {m.get('description', '')}")
     if cat.get("aliases"):
         lines.append("- Other names for stored values (typed -> stored): " +
                      "; ".join(f"{k} -> {v}" for k, v in cat["aliases"].items()))

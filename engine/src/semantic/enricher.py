@@ -2,9 +2,9 @@
 import json
 
 from common.logger import get_logger
-from domain.models import Table
+from domain.models import SemanticContext, Table
 from llm.client import LlmClient
-from llm.prompts import ENRICH
+from llm.prompts import ENRICH, TERM_MONGO, TERM_SQL, TERMS
 from security.personal import level
 from semantic import catalog as semantic
 
@@ -44,3 +44,18 @@ class SemanticEnricher:
                 if cs is not None and not str(cs.get("description") or "").strip() and text:
                     cs["description"] = str(text).strip()
         return cat
+
+    def suggest_terms(self, tenant_id: str, ctx: SemanticContext, dialect: str, n: int, llm_config_id: str | None = None) -> list[dict]:
+        """Business terms as the AI proposes them, not checked yet. It gets names, types, descriptions and the values that
+        "Describe with AI" gets too, and the terms and rules that are there."""
+        live = {semantic.table_key(t, ctx.default_schema): {c.name: c.nativeType for c in t.columns} for t in ctx.live}
+        brief = {k: {"description": (s or {}).get("description") or "", "synonyms": (s or {}).get("synonyms") or [],
+                     "columns": {c: {"type": live.get(k, {}).get(c, ""), "description": cs.get("description") or "", "joins": cs.get("joins") or "",
+                                     "values": {} if level(cs) else dict(list((cs.get("values") or {}).items())[:8])}
+                                 for c, cs in semantic.visible_columns(s or {}).items()}}
+                 for k, s in list(ctx.catalog["tables"].items())[:40]}  # ponytail: one request, as many tables as one for descriptions
+        raw = self.llm.complete(tenant_id, [{"role": "user", "content": TERMS.format(
+            dialect=dialect, n=n, how=TERM_SQL if dialect != "MongoDB" else TERM_MONGO, glossary=ctx.glossary_text or "(none)",
+            tables=json.dumps(brief, default=str))}], max_tokens=4000, llm_config_id=llm_config_id)
+        found = self.llm.parse_json(raw, ("terms",))["terms"]
+        return [t for t in found if isinstance(t, dict)] if isinstance(found, list) else []

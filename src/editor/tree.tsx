@@ -4,7 +4,7 @@ import { api, toError, type ApiError, type Datasource, type Schema, type TableIn
 import { createSavedStore } from "@/lib/store";
 import { cx, ErrorNote, Spinner } from "@/ui/primitives";
 import { ContextMenu } from "radix-ui";
-import { catalogs, databases, keyOf, readCatalog, readDatabases, type Loaded, type Place } from "./catalog";
+import { catalogs, databases, keyOf, readCatalog, readDatabases, readFields, type Loaded, type Place } from "./catalog";
 import { TEMPLATES } from "./sql-text";
 import type { DbObject } from "./structure";
 
@@ -12,8 +12,8 @@ export type Template = keyof typeof TEMPLATES;
 const cell = "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm outline-none data-highlighted:bg-hover";
 const count = (n: number | null) => (n === null || n < 0 ? "" : new Intl.NumberFormat(undefined, { notation: "compact" }).format(n));
 
-function TableRow({ t, open, onToggle, onShow, onInsert, onObject, onTemplate }: {
-  t: TableInfo; open: boolean; onToggle: () => void; onShow: () => void; onInsert: (name: string, t?: TableInfo) => void; /** Not for MongoDB. */ onObject?: () => void; onTemplate?: (kind: Template) => void;
+function TableRow({ t, open, load, onToggle, onShow, onInsert, onObject, onTemplate }: {
+  t: TableInfo; /** Reads the fields, if only the name is known. */ load: () => Promise<void>; open: boolean; onToggle: () => void; onShow: () => void; onInsert: (name: string, t?: TableInfo) => void; /** Not for MongoDB. */ onObject?: () => void; onTemplate?: (kind: Template) => void;
 }) {
   return (
     <li>
@@ -44,7 +44,8 @@ function TableRow({ t, open, onToggle, onShow, onInsert, onObject, onTemplate }:
           </ContextMenu.Content>
         </ContextMenu.Portal>
       </ContextMenu.Root>
-      {open && (
+      {open && t.read === false && <Fields load={load} />}
+      {open && t.read !== false && (
         <ul className="mb-1 ml-3 border-l pl-2">
           {t.columns.map((c) => (
             <li key={c.name}><button type="button" onDoubleClick={() => onInsert(c.name)} title={c.foreignKey ? `Points to ${c.foreignKey.table}.${c.foreignKey.column}` : "Double-click to insert"}
@@ -59,6 +60,15 @@ function TableRow({ t, open, onToggle, onShow, onInsert, onObject, onTemplate }:
       )}
     </li>
   );
+}
+
+function Fields({ load }: { load: () => Promise<void> }) {
+  const [error, setError] = useState<ApiError>();
+  useEffect(() => {
+    load().catch((e) => setError(toError(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return error ? <ErrorNote error={error} /> : <div className="p-2"><Spinner label="Reading the fields" /></div>;
 }
 
 /** Which parts are open, per source. What is not here opens as it does at first. */
@@ -145,7 +155,7 @@ export function Tree({ source, place, needle, version, ...act }: TreeActions & {
     const mine = <T extends { schema: string }>(items: T[], text: (x: T) => string) => items.filter((x) => (only === undefined || x.schema === only) && (!n || text(x).toLowerCase().includes(n)));
     const row = (t: TableInfo) => {
       const key = `${database} ${t.id}`;
-      return <TableRow key={t.id} t={t} open={isOpen(key)} onToggle={() => toggle(key, isOpen(key))} onShow={() => act.onShow(t, database)} onInsert={(name, table) => act.onInsert(name, database, table)}
+      return <TableRow key={t.id} t={t} load={() => readFields(source.id, database, t.id)} open={isOpen(key)} onToggle={() => toggle(key, isOpen(key))} onShow={() => act.onShow(t, database)} onInsert={(name, table) => act.onInsert(name, database, table)}
         onObject={sql ? () => act.onObject({ kind: t.kind === "view" ? "view" : "table", schema: t.schema, name: t.name, database }) : undefined} onTemplate={sql ? (k) => act.onTemplate(k, t, database) : undefined} />;
     };
     const part = (name: string) => ({ title: name, version, open: isOpen(`${at} ${name}`), onToggle: () => toggle(`${at} ${name}`, isOpen(`${at} ${name}`)) });

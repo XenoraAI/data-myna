@@ -36,7 +36,7 @@ def test_nothing_listens_on_this_computer(api, kind, mode):
                                     "If it runs in Docker, check that Docker and the container are started.")
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", [k for k in KINDS if k != "mongodb"])  # it would sign in, and use every database
 def test_a_source_needs_a_database(api, kind):
     scheme = {"postgres": "postgresql", "sqlserver": "mssql"}.get(kind, kind)
     for c in ({"mode": "fields", "host": "localhost", "username": "u", "password": "p"}, {"mode": "uri", "uri": f"{scheme}://u:p@localhost"}):
@@ -125,7 +125,7 @@ def test_connect_then_choose(api, server, mode):
         # A database without that table: saved, and it says that tables must be chosen again.
         empty = {"postgres": "template1", "sqlserver": "tempdb"}.get(server.kind, "information_schema")
         gone = api.patch(at, json={"connection": {**saved, "database" if mode == "fields" else "chosenDatabase": empty}}).json()
-        assert gone["status"] == "Needs attention" and gone["tables"] == [] and "Choose the tables again" in gone["statusMessage"], gone
+        assert gone["status"] == "Needs attention" and gone["tables"] == [] and "to ask questions about" in gone["statusMessage"], gone
         api.patch(at, json={"connection": {**saved, "database" if mode == "fields" else "chosenDatabase": "dm_own"}})
         r = api.patch(at, json={"connection": {**saved, "database": "", "chosenDatabase": ""}})
         assert r.status_code == 400 and r.json()["detail"]["code"] == "DB_MISSING" and run() == [["dm_own"]]
@@ -157,9 +157,9 @@ def test_mongodb_connect_then_choose(api, mode):
             client["dm_pick"]["city"].insert_one({"name": "Oslo"})
             body = {"connector": "mongodb", "connection": c}
             test = api.post("/connections/test", json=body).json()
-            assert test["ok"] and test["needsDatabase"], test
+            assert test["ok"] and not test["needsDatabase"], test  # without a name: every database
             assert {"name": "dm_pick", "system": False} in api.post("/connections/databases", json=body).json()
-            assert api.post("/connections/schema", json=body).json()["detail"]["code"] == "DB_MISSING"
+            assert "dm_pick.city" in [t["id"] for t in api.post("/connections/schema", json=body).json()["tables"]]
             body["connection"] = {**c, "database" if mode == "fields" else "chosenDatabase": "dm_pick"}
             assert [t["id"] for t in api.post("/connections/schema", json=body).json()["tables"]] == ["dm_pick.city"]
             made = api.post("/datasources", json={**body, "name": f"M {mode}", "tables": ["dm_pick.city"]})

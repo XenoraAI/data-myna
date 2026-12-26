@@ -1,25 +1,29 @@
-import { FileCode2, Pencil, RotateCcw, Sparkles } from "lucide-react";
+import { ChevronDown, FileCode2, Pencil, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, toError, uid, type ApiError, type Datasource, type Starters } from "@/lib/api";
-import { askIn, openChat, othersOf, sendToOf, stop, STOPPED, useOpenChats, voteOn } from "@/lib/chats";
-import type { Message } from "@/lib/nlsql/types";
+import { askIn, confirmed, lastScopes, openChat, othersOf, sendToOf, stop, STOPPED, typed, useOpenChats, voteOn } from "@/lib/chats";
+import type { Message, Scopes, SendTo } from "@/lib/nlsql/types";
 import { ai, chats, currentSource, goneName, loadSources, modelGone, openInEditor, sources, toastError, view } from "@/lib/state";
+import { openings } from "@/sources/openings";
 import { Header } from "@/ui/header";
-import { Button, ErrorNote, IconButton, Spinner, useAction } from "@/ui/primitives";
+import { Button, ErrorNote, IconButton, Menu, Spinner, useAction } from "@/ui/primitives";
 import { modelName } from "./across";
 import { ResultCard } from "./result-card";
+import { forgetTicks, SchemaChip, SchemaStep } from "./schema-step";
+import { inWords, kindOf, look, sameUse, scopesOf, several } from "./scope";
 import { Steps } from "./steps";
 import { Composer, ModelPicker, SourcePicker } from "./composer";
 
 /** Made on this computer from the names of the tables. The AI is asked only on a click. */
-function Topics({ source, model, onAsk }: { source: string; model: string; onAsk: (q: string) => void }) {
+function Topics({ source, model, schemas, onChoose, onAsk }: { source: string; model: string; schemas: string[]; /** Set while the schemas are not chosen yet. */ onChoose?: () => void; onAsk: (q: string) => void }) {
   const [now, setNow] = useState<Starters>();
   const { busy, error, run } = useAction();
   useEffect(() => {
     let live = true;
-    api.suggestions(source).then((r) => live && setNow(r), () => {}); // a nicety: without it the page still works
+    api.suggestions(source, schemas).then((r) => live && setNow(r), () => {}); // a nicety: without it the page still works
     return () => { live = false; };
-  }, [source]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, schemas.join("\n")]);
   if (!now) return null;
   return (
     <div className="mt-9 space-y-6">
@@ -35,7 +39,7 @@ function Topics({ source, model, onAsk }: { source: string; model: string; onAsk
       </div>
       {error && <ErrorNote error={error} />}
       <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
-        <Button small icon={Sparkles} busy={busy} onClick={() => run(async () => setNow(await api.suggest(source, uid())))}>{now.fromAi ? "Suggest other questions with AI" : "Suggest questions with AI"}</Button>
+        <Button small icon={Sparkles} busy={busy} onClick={() => (onChoose ? onChoose() : run(async () => setNow(await api.suggest(source, uid(), schemas))))}>{now.fromAi ? "Suggest other questions with AI" : "Suggest questions with AI"}</Button>
         Sends the names, descriptions and listed values of your tables and columns to {model}.
       </p>
     </div>
@@ -66,7 +70,8 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
   const picked = currentSource.use();
   const settings = ai.use();
   const title = chats.use().find((c) => c.id === chat)?.title;
-  const [text, setText] = useState("");
+  const key = chat ?? "";
+  const text = typed.use()[key] ?? "", setText = (t: string) => typed.set((all) => ({ ...all, [key]: t }));
   const [agent, setAgent] = useState(false);
   const [picks, setPicks] = useState<string[]>([]); // more sources for a new chat
   const [editing, setEditing] = useState<number>();
@@ -99,20 +104,61 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
     else lastAnswer.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [messages.length, waiting]);
 
-  function send(question: string, from?: number, choice = sendTo) {
+  // ── the schemas that questions may use: confirmed once per chat, before anything goes to the AI ──
+  const scopes: Scopes = { ...scopesOf(messages), ...confirmed.use()[key] }, before = lastScopes.use();
+  const asks = all.filter((s) => !!s && several(s)) as Datasource[], open_ = asks.filter((s) => look(s, scopes[s.id]).need);
+  const [step, setStep] = useState<{ go?: Question; start?: Record<string, string[]>; before?: string }>();
+  const [focus, setFocus] = useState(0);
+  const stepShown = !!asks.length && !gone && (!!step || (!chat && !!open_.length));
+  const choose = (why: NonNullable<typeof step> = {}) => { if (why.start) forgetTicks(`chat ${key}`); setStep(why); setFocus((n) => n + 1); };
+  const words = (all: Scopes) => asks.filter((s) => all[s.id]).map((s) => `${asks.length > 1 ? `${s.name}: ` : ""}${all[s.id].use.join(", ")}`).join("; ");
+  /** In words, if the question at this place was asked with other schemas than the chat has now. */
+  const since = (at?: number) => {
+    const m = at === undefined ? undefined : messages[at], was = m?.role === "user" ? m.schemas : undefined;
+    return was && !open_.length && asks.some((s) => was[s.id] && !sameUse(was[s.id], scopes[s.id])) ? `It was asked with ${words(was)}. Now it uses ${words(scopes)}.` : undefined;
+  };
+
+  interface Question { text?: string; from?: number; choice?: SendTo; inSteps: boolean }
+  function send(question: string, from?: number, choice = sendTo, inSteps = agent, now?: Scopes) {
     if (!source || gone || busy || !question.trim()) return;
-    const id = chat ?? uid();
-    void askIn(id, source.id, question.trim(), agent && !others.length, from, others, choice);
+    if (!now) {
+      const go = { text: question === text ? undefined : question, from, choice, inSteps }, changed = editing === undefined && since(from);
+      if (open_.length || changed) { choose({ go, before: changed || undefined }); return; }
+    }
+    const id = chat ?? uid(), use = now ?? scopes;
+    void askIn(id, source.id, question.trim(), inSteps && !others.length, from, others, choice, Object.fromEntries(asks.map((s) => [s.id, use[s.id]])));
+    confirmed.set(({ [key]: _asked, ...rest }) => rest);
     setText("");
     setEditing(undefined);
     setTarget(undefined);
+    setStep(undefined);
     if (!chat) view.set({ name: "ask", chat: id });
   }
+  function use(chosen: Scopes) {
+    const now = { ...scopes, ...chosen }, go = step?.go;
+    confirmed.set((all) => ({ ...all, [key]: now }));
+    lastScopes.set((all) => ({ ...all, ...chosen }));
+    setStep(undefined);
+    if (go && (go.text ?? text).trim()) send(go.text ?? text, go.from, go.choice, go.inSteps, now);
+    else document.querySelector<HTMLElement>("textarea[aria-label='Your question']")?.focus();
+  }
+  const news = !gone && !stepShown && all.flatMap((s) => {
+    const was = s && scopes[s.id];
+    if (!s || !was) return [];
+    const { names, gone: lost, added } = look(s, was), noun = s.connector === "mongodb" ? "collections" : "tables";
+    if (names.length === 1) return lost.length ? [`This chat used ${inWords(was.use)}. Now only ${names[0]} has selected ${noun}, so questions use that.`] : [];
+    return [...(lost.length ? [`${inWords(lost)} ${lost.length === 1 ? "has" : "have"} no selected ${noun} any more. Choose the ${kindOf(s)}s again before the next question.`] : []),
+      ...(added.length ? [`${inWords(added)} ${added.length === 1 ? "is" : "are"} new in ${s.name}, and not used in this chat.`] : [])];
+  });
 
-  const composer = (
+  const composer = <>
+    {stepShown && <SchemaStep key={`${key} ${asks.map((s) => s.id)} ${step?.before ?? ""} ${Object.keys(step?.start ?? {})}`} at={`chat ${key}`} sources={asks} was={chat ? scopes : { ...before, ...scopes }} start={step?.start} before={step?.before} waiting={step?.go && (step.go.text ?? text)} focus={focus}
+      onUse={use} onCancel={step && (chat || !open_.length) ? () => setStep(undefined) : undefined} />}
+    {news && news.map((n) => <p key={n} role="status" className="mb-2 flex items-center gap-2 px-1 text-xs text-muted"><span>{n}</span>{!!asks.length && <Button small onClick={() => choose()}>Change</Button>}</p>)}
     <Composer value={text} onChange={setText} onSend={() => send(text, editing)} onStop={() => chat && stop(chat)} busy={busy} agent={agent} onAgent={setAgent}
       placeholder={messages.length ? "Ask a follow-up" : agent ? "Ask why, compare, or predict" : `Ask about ${all.map((s) => s?.name).filter(Boolean).join(" and ") || "your data"}`}
-      left={!chat && <SourcePicker list={list} value={sourceId} onChange={(id) => currentSource.set(id)} others={others} onOthers={setPicks} />}
+      left={<>{!chat && <SourcePicker list={list} value={sourceId} onChange={(id) => { currentSource.set(id); setStep(undefined); }} others={others} onOthers={(ids) => { setPicks(ids); setStep(undefined); }} />}
+        {!!asks.length && !stepShown && !gone && <SchemaChip sources={asks} scopes={scopes} onClick={() => choose()} />}</>}
       quickOnly={!!others.length} note={!!others.length && "Quick answers only: Investigate needs one data source. The table descriptions of all chosen sources go to the AI model shown here."}
       right={chosen ? <span className="px-2 text-xs text-muted">{chosen}, for this chat</span> : source && <ModelPicker value={source.llmConfigId} onChange={async (model) => {
         try {
@@ -121,8 +167,8 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
           await loadSources();
         } catch (e) { toastError(e); }
       }} />}
-      editing={editing !== undefined} onCancelEdit={editing === undefined ? undefined : () => { setEditing(undefined); setText(""); }} />
-  );
+      editing={editing !== undefined} since={since(editing)} onCancelEdit={editing === undefined ? undefined : () => { setEditing(undefined); setText(""); }} />
+  </>;
 
   if (!chat) {
     return (
@@ -137,7 +183,7 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
                 <Button variant="primary" onClick={() => view.set({ name: "sources", add: true })}>Add a data source</Button></div>
             )}
             {source && !others.length && <p className="mt-3 flex items-center gap-2 text-xs text-muted">Or look at the data yourself:<Button small icon={FileCode2} onClick={() => openInEditor(source.id, "")}>Open in SQL Editor</Button></p>}
-            {source && !others.length && settings?.defaultModel && <Topics key={source.id} source={source.id} model={uses} onAsk={send} />}
+            {source && !others.length && settings?.defaultModel && <Topics key={source.id} source={source.id} model={uses} schemas={open_.length ? [] : scopes[source.id]?.use ?? []} onChoose={open_.length ? () => choose() : undefined} onAsk={(q) => send(q)} />}
           </div>
         </div>
       </div>
@@ -157,13 +203,18 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
       );
     }
     if ("error" in m) {
+      const again = m.code === "CHOOSE_SCHEMAS" && !!asks.length; // the engine knows of a change that this page did not
+      const quick = m.code === "UNSUPPORTED" && source?.connector === "mongodb"; // Investigate: trying again cannot help
       return (
         <ErrorNote error={{ message: m.error, hint: m.hint }}>
-          {!gone && !busy && <Button small icon={RotateCcw} onClick={() => send(q, i - 1)}>Try again</Button>}
+          {!gone && !busy && (again ? <Button small variant="primary" onClick={() => choose({ go: { text: q, from: i - 1, inSteps: agent } })}>Choose {kindOf(asks[0])}s</Button> : quick ? <Button small variant="primary" onClick={() => { setAgent(false); send(q, i - 1, sendTo, false); }}>Ask in Quick</Button>
+            : <Button small icon={RotateCcw} onClick={() => send(q, i - 1)}>Try again</Button>)}
         </ErrorNote>
       );
     }
-    return <ResultCard r={m.result} question={q} several={!!others.length} source={gone ? undefined : source} chat={chat} id={m.id} vote={m.vote} onVote={(v) => voteOn(chat, m.id, v)} busy={busy} onAsk={(next) => send(next)} onRetry={(choice) => send(q, i - 1, choice)} />;
+    const asked = question?.role === "user" ? question.schemas : undefined, part = asks.filter((s) => asked?.[s.id] && s.schemas.some((x) => !asked[s.id].use.includes(x.name)));
+    const limited = part.length ? { said: `Only ${part.map((s) => `${inWords(asked![s.id].use)}${asks.length > 1 ? ` of ${s.name}` : ""}`).join(" and ")} ${part.length === 1 && asked![part[0].id].use.length === 1 ? "was" : "were"} searched.`, all: `Ask all ${kindOf(part[0])}s` } : undefined;
+    return <ResultCard r={m.result} limited={limited} onAll={() => choose({ start: Object.fromEntries(asks.map((s) => [s.id, s.schemas.map((x) => x.name)])), go: { text: q, from: i - 1, inSteps: agent } })} question={q} several={!!others.length} source={gone ? undefined : source} chat={chat} id={m.id} vote={m.vote} onVote={(v) => voteOn(chat, m.id, v)} busy={busy} onAsk={(next) => send(next)} onRetry={(choice) => send(q, i - 1, choice)} />;
   };
 
   return (
@@ -190,5 +241,6 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
 }
 
 const StatusLine = ({ source }: { source: Datasource }) => (
-  <button type="button" onClick={() => view.set({ name: "sources", id: source.id })} className="rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink">{source.name}</button>
+  <Menu align="end" groups={[{ items: openings(source) }]} trigger={
+    <button type="button" className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink data-[state=open]:bg-hover"><span className="max-w-60 truncate">{source.name}</span><ChevronDown className="size-3 shrink-0" /></button>} />
 );

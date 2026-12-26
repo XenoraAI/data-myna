@@ -1,11 +1,40 @@
-import type { Cell } from "./types.ts";
+import type { Cell, Forecast } from "./types.ts";
 
-// Column-name heuristics. Tuned to order_mgmt naming; extend when a new column renders wrong.
-const MONEY = /((^|_)rev(_|$)|amount|revenue|price|total|cost|margin|sales|subtotal|fee|spend|profit|value|aov)/i;
-const NOT_MONEY = /((?<!dis|ac)count|qty|quantity|units|pct|percent|share|rate|_id$|^id$|days|hours|level|(^|_)(orders|customers|users|items|products|invoices|transactions|employees|tickets|visits)(_|$))/i;
-// The last word decides: discount_amount and orders_value are money, total_orders is not.
-const MONEY_LAST = /(^|_)(amount|revenue|value|price|cost|spend|profit|fee)s?$/i;
-const PERCENT = /(pct|percent|share|_rate$)/i;
+// What a column of numbers holds, from the words of its name. Only a clear amount gets a currency: "total_tenants" is a count.
+const set = (words: string) => new Set(words.split(" "));
+const AMOUNT = set("rev revenue revenues amount amounts amt price prices cost costs margin margins sales subtotal fee fees spend spending profit profits aov income expense expenses salary salaries");
+const COUNT = set("count counts cnt num number qty quantity units unique distinct days hours level rank age orders customers users items products invoices transactions employees tickets visits");
+// These decide even in "orders_value" and "quantity_cost".
+const AMOUNT_LAST = set("amount revenue value price cost spend profit");
+// An amount beside "total", "net" or an amount word: total_tax, amount_due
+const OWED = set("tax vat gst discount refund payment payout balance credit debit paid due outstanding debt deposit commission shipping freight budget");
+// "order_total" and "stock_value" are amounts, "tenant_total" and "max_value" are not.
+const TOTAL_OF = set("order invoice bill cart basket line payment purchase sale sales sub net gross");
+const VALUE_OF = set("order orders sale sales total net gross stock inventory cart basket deal contract asset purchase customer lifetime transaction invoice product book market");
+const ASIDE = set("per by with without before after from over under above below incl excl"); // revenue_per_customer, tenants_with_email
+const SPEED = set("exchange fx hourly daily day pay billing room frame heart bit data sample"); // rates that are not a percentage
+
+const wordsOf = (col: string) => col.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+
+function measureKind(col: string, sample: Cell[]): "money" | "percent" | "number" {
+  const all = wordsOf(col), aside = all.findIndex((w, i) => i > 0 && ASIDE.has(w));
+  const words = aside > 0 ? all.slice(0, aside) : all;
+  const last = words.at(-1) ?? "", before = words.at(-2) ?? "";
+  const has = (kind: Set<string>) => words.some((w) => kind.has(w));
+  if (all.some((w) => /^(pct|percent|percentage)$/.test(w))) return "percent";
+  if (has(COUNT) && !AMOUNT_LAST.has(last)) return "number";
+  if (words.includes("share") && !AMOUNT.has(last)) return "percent";
+  if (last === "rate") return SPEED.has(before) ? "number" : "percent";
+  const cents = sample.some((v) => typeof v === "number" && !Number.isInteger(v));
+  if (last === "value") return VALUE_OF.has(before) || has(AMOUNT) ? "money" : "number";
+  if (last === "total") return TOTAL_OF.has(before) || has(AMOUNT) || (cents && (!before || before === "grand")) ? "money" : "number";
+  if (AMOUNT.has(last)) return "money";
+  const sum = has(AMOUNT) || words.some((w) => /^(total|sum|net|gross)$/.test(w));
+  if (OWED.has(last) || last === "taxes") return sum ? "money" : "number";
+  if (last.endsWith("s")) return sum && cents && OWED.has(last.slice(0, -1)) ? "money" : "number"; // total_payments, sales_reps
+  return has(AMOUNT) ? "money" : "number"; // revenue_online, aov_effect
+}
+
 const BADGE_COL = /(status|channel|method|customer_type|^type$|carrier)/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/;
 
@@ -14,13 +43,12 @@ export type Kind = "money" | "percent" | "number" | "date" | "badge" | "active" 
 export function columnKind(col: string, sample: Cell[]): Kind {
   const c = col.toLowerCase();
   if (c === "is_active") return "active";
-  if (BADGE_COL.test(c)) return "badge";
   const firstVal = sample.find((v) => v !== null && v !== undefined);
+  const many = typeof firstVal === "number" && wordsOf(col).some((w) => COUNT.has(w) || w === "total" || w === "channels" || w === "methods"); // how many
+  if (BADGE_COL.test(c) && !many) return "badge";
   if (typeof firstVal === "number") {
     if (/(_id$|^id$)/.test(c)) return "id";
-    if (PERCENT.test(c)) return "percent";
-    if (MONEY.test(c) && (MONEY_LAST.test(c) || !NOT_MONEY.test(c))) return "money";
-    return "number";
+    return measureKind(col, sample);
   }
   if (typeof firstVal === "string" && DATE_RE.test(firstVal)) return "date";
   return "text";
@@ -34,7 +62,7 @@ export function columnKinds(columns: string[], rows: Cell[][]): Kind[] {
   const kinds = columns.map((c, i) => columnKind(c, rows.map((r) => r[i])));
   if (!columns.some((c, i) => kinds[i] === "money" && EFFECT.test(c))) return kinds;
   return kinds.map((k, i) =>
-    k === "number" && EFFECT.test(columns[i]) && !NOT_MONEY.test(columns[i]) && rows.some((r) => typeof r[i] === "number" && !Number.isInteger(r[i])) ? "money" : k);
+    k === "number" && EFFECT.test(columns[i]) && !wordsOf(columns[i]).some((w) => COUNT.has(w)) && rows.some((r) => typeof r[i] === "number" && !Number.isInteger(r[i])) ? "money" : k);
 }
 
 /* ── Currency ── a data source's money columns are in one currency (settings.currency). Labels only, never converted.
@@ -129,6 +157,13 @@ export function dotClass(v: Cell): string {
 export const cutNote = (rows: number) => `Only the first ${rows.toLocaleString("en-US")} rows are shown.`;
 
 /** cut: the rows are not all of the result, which the last line of the file says. */
+/** The months of a forecast below those it was made from, each marked as what it is. */
+export function withForecast(columns: string[], f: Forecast): [string[], Cell[][]] {
+  return [[...columns, "likely_low", "likely_high", "kind"], [
+    ...f.history!.map((h): Cell[] => [h.period, h.value, null, null, "past"]),
+    ...f.forecast.map((p): Cell[] => [p.period, p.value, p.lo, p.hi, "forecast"])]];
+}
+
 export function toCsv(columns: string[], rows: Cell[][], cut = false): string {
   const esc = (v: Cell) => {
     let s = v === null ? "" : String(v);

@@ -1,10 +1,10 @@
 import { ArrowUp, ChevronDown, Square } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { type Datasource } from "@/lib/api";
 import { ai, goneName, modelGone, view } from "@/lib/state";
 import { cx, Menu, Segmented, StatusDot } from "@/ui/primitives";
 
-const Chip = ({ children, ...p }: { children: ReactNode }) => (
+export const Chip = ({ children, ...p }: ButtonHTMLAttributes<HTMLButtonElement>) => (
   <button type="button" {...p} className="inline-flex h-7 max-w-72 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink data-[state=open]:bg-hover">
     {children}<ChevronDown className="size-3 shrink-0" />
   </button>
@@ -39,9 +39,9 @@ export function ModelPicker({ value, onChange }: { value: string | null; onChang
   );
 }
 
-export function Composer({ value, onChange, onSend, onStop, busy, agent, onAgent, placeholder, left, right, note, quickOnly, editing, onCancelEdit }: {
+export function Composer({ value, onChange, onSend, onStop, busy, agent, onAgent, placeholder, left, right, note, quickOnly, editing, since, onCancelEdit }: {
   value: string; onChange: (v: string) => void; onSend: () => void; onStop: () => void; busy: boolean;
-  agent: boolean; onAgent: (v: boolean) => void; placeholder: string; left?: ReactNode; right?: ReactNode; /** Under the question. */ note?: ReactNode; quickOnly?: boolean; editing?: boolean; onCancelEdit?: () => void;
+  agent: boolean; onAgent: (v: boolean) => void; placeholder: string; left?: ReactNode; right?: ReactNode; /** Under the question. */ note?: ReactNode; quickOnly?: boolean; editing?: boolean; /** What is different since that question. */ since?: string; onCancelEdit?: () => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -54,7 +54,7 @@ export function Composer({ value, onChange, onSend, onStop, busy, agent, onAgent
     <form onSubmit={(e) => { e.preventDefault(); if (!busy && value.trim()) onSend(); }}
       className="rounded-2xl border border-strong bg-panel shadow-card transition-colors focus-within:border-faint">
       {editing && (
-        <p className="flex justify-between px-4 pt-2.5 text-xs text-muted">Editing an earlier question. What came after it is replaced.
+        <p className="flex justify-between px-4 pt-2.5 text-xs text-muted">Editing an earlier question. What came after it is replaced.{since && ` ${since}`}
           <button type="button" className="text-accent hover:underline" onClick={onCancelEdit}>Cancel</button></p>
       )}
       <textarea ref={box} rows={1} autoFocus value={value} placeholder={placeholder} aria-label="Your question" maxLength={4000}

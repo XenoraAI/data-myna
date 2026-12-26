@@ -9,7 +9,7 @@ Of most interest:
 - a query that reads files or other systems through the database
 - a statement on loaded files that reaches anything but that data source's own database: another source, the app's data, a file or the network
 - a question about several data sources that reads anything but their chosen tables, writes the fetched rows to disk, or sends them to the AI provider beyond the final result
-- a value of a column marked `pii: exclude` or `pii: mask` that reaches the AI, an answer, the history or a log through a query of the AI. Known and accepted: with a masked column the AI can filter and count, and so learn whether rows match a condition
+- a value of a column that a person marked `pii: exclude` or `pii: mask` that reaches the AI, an answer, the history or a log through a query of the AI. Known and accepted: with a masked column the AI can filter and count, and so learn whether rows match a condition. Without a mark, the AI provider gets personal data like any other: DataMyna does not look for it
 - a request to an AI provider that goes to another address than the provider's own or the one in Settings, or that contains data before the person asked for something
 - API keys or passwords that leave the app, or can be read from its files without the system's keychain
 - a web page or another program on the same computer that can reach the local engine without its token

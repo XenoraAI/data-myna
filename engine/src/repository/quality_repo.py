@@ -74,3 +74,7 @@ def keep_test(source: str, question: str, sql: str, result: dict) -> None:
 
 def forget_test(source: str, question: str) -> None:
     db.execute("delete from verified_test where source = ? and question = ?", source, question)
+
+
+def forget_tests(source: str) -> None:
+    db.execute("delete from verified_test where source = ?", source)

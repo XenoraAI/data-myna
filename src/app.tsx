@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { AskScreen } from "./ask/ask-screen";
 import { EditorScreen } from "./editor/editor-screen";
 import { toError, type ApiError } from "./lib/api";
-import { chats, loadAi, loadChats, loadKeys, loadSources, newQuery, sidebar, sources, theme, toastError, view } from "./lib/state";
+import { chats, ifSaved, loadAi, loadChats, loadKeys, loadSources, newQuery, sidebar, sources, theme, toastError, view } from "./lib/state";
 import { QualityScreen } from "./quality/quality-screen";
 import { KeysBar } from "./settings/keys";
 import { SettingsScreen } from "./settings/settings-screen";
@@ -36,8 +36,10 @@ function command(name: string) {
   if (name === "sidebar") sidebar.set((s) => !s);
   if (name === "terminal") toggleTerminal();
   if (name === "new-query") {
-    newQuery.set({ n: newQuery.get().n + 1 });
-    view.set({ name: "editor" });
+    ifSaved(() => {
+      newQuery.set({ n: newQuery.get().n + 1 });
+      view.set({ name: "editor" });
+    });
   }
 }
 
@@ -88,7 +90,7 @@ export function App() {
           {now.name === "ask" && (welcome ? <Welcome /> : <AskScreen key={now.chat ?? "new"} chat={now.chat} at={now.at} />)}
           {/* Stays loaded: unsaved text, results and running queries survive a look at another screen. */}
           <div className={cx("h-full", now.name !== "editor" && "hidden")}><EditorScreen shown={now.name === "editor"} /></div>
-          {now.name === "sources" && <SourcesScreen key={`${now.id}${now.add}`} id={now.id} add={now.add} />}
+          {now.name === "sources" && <SourcesScreen key={`${now.id}${now.add}${now.missing}`} id={now.id} add={now.add} part={now.part} adding={now.adding} />}
           {now.name === "quality" && <QualityScreen tab={now.tab ?? "attention"} />}
           {now.name === "settings" && <SettingsScreen tab={now.tab ?? "ai"} />}
         </div>

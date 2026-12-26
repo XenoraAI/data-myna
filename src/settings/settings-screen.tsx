@@ -11,6 +11,7 @@ import { ai, goneName, keys, modelGone, sources, theme, toast, toastError, view 
 import { Page } from "@/ui/header";
 import { LogoTile } from "@/ui/logo-tile";
 import { Button, Confirm, cx, ErrorNote, Field, Input, Segmented, Select, useAction } from "@/ui/primitives";
+import { SecretInput } from "@/ui/secret-input";
 
 const LOGOS: Record<string, string> = { anthropic, openai, google, deepseek, mistral };
 
@@ -48,7 +49,7 @@ function ProviderRow({ p }: { p: Provider }) {
         <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           {custom && <Field label="Server address">{(id) => <Input id={id} autoFocus value={url} onChange={(e) => { setUrl(e.target.value); setError(null); }} className="font-mono" />}</Field>}
           <Field label={custom ? "API key, if the server needs one" : "API key"} hint={p.keysUrl && <a href={p.keysUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">Get a key from {p.name}<ExternalLink className="size-3" /></a>}>
-            {(id) => <Input id={id} type="password" autoFocus={!custom} value={key} onChange={(e) => setKey(e.target.value)} className="font-mono" />}
+            {(id) => <SecretInput id={id} what="API key" autoFocus={!custom} value={key} onChange={(e) => setKey(e.target.value)} className="font-mono" />}
           </Field>
           {error && <ErrorNote error={error}>{elsewhere && <Button small busy={busy} onClick={() => save(elsewhere)}>Use this address</Button>}</ErrorNote>}
           <div className="flex gap-2">
@@ -91,7 +92,7 @@ function Ai() {
       <section>
         <h2 className="mb-2 font-medium">Providers</h2>
         <ul className="divide-y rounded-xl border">{settings?.providers.map((p) => <ProviderRow key={p.id} p={p} />)}</ul>
-        <p className="mt-3 text-muted">You pay the provider directly for what you use. With a server on this computer, nothing leaves it.</p>
+        <p className="mt-3 text-muted">You pay the provider directly for what you use. It gets your questions, the names and descriptions of your tables and columns, some sample values, and the first rows of results, personal data included. With a server on this computer, nothing leaves it.</p>
       </section>
     </div>
   );

@@ -20,7 +20,8 @@ class ConnBody(BaseModel):
 
 class CreateBody(ConnBody):
     name: str
-    tables: list[str] = Field(min_length=1, max_length=500)
+    tables: list[str] = Field(default=[], max_length=500)  # none: they are selected afterwards, and questions wait until then
+    readOnly: bool = False  # for the SQL Editor
     enrich: bool = False  # let the AI describe the tables
     settings: dict[str, Any] = {}
 
@@ -32,6 +33,7 @@ class PatchBody(BaseModel):
     enrich: bool = False
     semanticYaml: str | None = Field(default=None, max_length=500_000)
     settings: dict[str, Any] | None = None
+    leave: bool = False  # the person agreed that another database does not use everything that was written
 
 
 class PreviewBody(BaseModel):
@@ -48,6 +50,7 @@ class FileItem(BaseModel):
     delimiter: str | None = None
     encoding: str | None = None
     table: str
+    mode: Literal["", "new", "add"] = ""  # new: refused when the table is there; add: its rows go into the table; "": replaces it
 
 
 class FilesBody(BaseModel):
@@ -70,17 +73,17 @@ class LoseBody(BaseModel):
 
 @router.post("/connections/test")
 async def test_connection(b: ConnBody):
-    return await run(lambda: sources.test(sources.resolve(TENANT, b.connector, b.connection, b.datasourceId)))
+    return await run(lambda: sources.test(sources.typed(TENANT, b.connector, b.connection, b.datasourceId)))
 
 
 @router.post("/connections/databases")
 async def list_databases(b: ConnBody):
-    return await run(lambda: sources.databases(sources.resolve(TENANT, b.connector, b.connection, b.datasourceId)))
+    return await run(lambda: sources.databases(sources.typed(TENANT, b.connector, b.connection, b.datasourceId)))
 
 
 @router.post("/connections/schema")
 async def read_schema(b: ConnBody):
-    return await run(lambda: sources.read_schema(sources.resolve(TENANT, b.connector, b.connection, b.datasourceId)))
+    return await run(lambda: sources.read_schema(sources.typed(TENANT, b.connector, b.connection, b.datasourceId)))
 
 
 @router.post("/files/preview")
@@ -118,13 +121,82 @@ async def update_source(ds_id: str, b: PatchBody):
     return await run(sources.update, TENANT, ds_id, b)
 
 
-class RunBody(BaseModel):
+class FormBody(BaseModel):
+    base: str = Field(max_length=2_000_000)
+    context: dict[str, Any]
+    lose: bool = False
+
+
+class ContextBody(BaseModel):
+    saved: str = Field(max_length=2_000_000)
+    base: str = Field(max_length=2_000_000)
+    context: dict[str, Any] | None = None
+    lose: bool = False
+
+
+class TextBody(BaseModel):
+    text: str = Field(max_length=2_000_000)
+
+
+@router.get("/datasources/{ds_id}/context")
+async def get_context(ds_id: str):
+    return await run(sources.context, TENANT, ds_id)
+
+
+@router.get("/datasources/{ds_id}/schema-facts")
+async def schema_facts(ds_id: str):
+    return await run(sources.schema_facts, TENANT, ds_id)
+
+
+@router.put("/datasources/{ds_id}/context")
+async def save_context(ds_id: str, b: ContextBody):
+    return await run(sources.save_context, TENANT, ds_id, b.saved, b.base, b.context, b.lose)
+
+
+@router.post("/datasources/{ds_id}/context/form")
+async def context_form(ds_id: str, b: TextBody):
+    """Typed text, for the form. Saves nothing."""
+    return await run(sources.context_form, TENANT, ds_id, b.text)
+
+
+@router.post("/datasources/{ds_id}/context/text")
+async def context_text(ds_id: str, b: FormBody):
+    """The form as text. Saves nothing."""
+    return await run(sources.context_text, TENANT, ds_id, b.base, b.context, b.lose)
+
+
+class DescribeBody(BaseModel):
     runId: str
+    tables: list[str] | None = None
 
 
 @router.post("/datasources/{ds_id}/describe")
-async def describe_source(ds_id: str, b: RunBody):
-    return await run(sources.describe, TENANT, ds_id, run_id=b.runId)
+async def describe_source(ds_id: str, b: DescribeBody):
+    return await run(sources.describe, TENANT, ds_id, b.tables, run_id=b.runId)
+
+
+class SuggestTermsBody(BaseModel):
+    runId: str
+    schemas: list[str] = Field(default=[], max_length=500)
+
+
+class TermBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    description: str = Field(default="", max_length=1000)
+    sql: str = Field(default="", max_length=20_000)
+    tables: list[str] = Field(default=[], max_length=500)
+    replaces: str = Field(default="", max_length=200)
+
+
+@router.post("/datasources/{ds_id}/terms/suggest")
+async def suggest_terms(ds_id: str, b: SuggestTermsBody):
+    """Asks the AI. Saves nothing."""
+    return await run(sources.suggest_terms, TENANT, ds_id, b.schemas, run_id=b.runId)
+
+
+@router.put("/datasources/{ds_id}/terms", status_code=204)
+async def set_term(ds_id: str, b: TermBody):
+    await run(sources.set_term, TENANT, ds_id, b.name, b.description, b.sql, b.tables, b.replaces)
 
 
 @router.post("/datasources/{ds_id}/files")

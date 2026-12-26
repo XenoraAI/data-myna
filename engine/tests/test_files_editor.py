@@ -364,7 +364,7 @@ def test_it_says_what_needs_attention(s):
 def test_no_chosen_table_left(s):
     s.ok("drop table orders; drop table customers; drop table returns")
     d = s.get()
-    assert d["status"] == "Needs attention" and "Choose" in d["statusMessage"] and d["tables"] == []
+    assert d["status"] == "Needs attention" and "Select tables" in d["statusMessage"] and d["tables"] == []
 
 
 def test_questions_use_the_changed_data(s, ai):  # noqa: F811
@@ -491,3 +491,142 @@ def test_loading_a_larger_file(api, tmp_path):
     assert g["truncated"] and s.edit({"type": "delete", "key": key(g, 3)}, name="big")["results"][0]["affected"] == 1
     assert s.rows("select count(*) from big") == [[29999]]
     api.delete(f"/datasources/{s.id}")
+
+
+# ── several files in one table ───────────────────────────────────────────────────────────────────────────
+
+class Shop:
+    """A source made of CSV files, each {name: text}."""
+    def __init__(self, api, folder):
+        self.api, self.folder, self.id = api, folder, None
+
+    def item(self, name, text, table=None, mode="new"):
+        path = self.folder / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, "utf-8")
+        found = self.api.post("/files/preview", json={"path": str(path)}).json()
+        return {**found[0], "table": table or found[0]["table"], "mode": mode}
+
+    def make(self, *items):
+        r = self.api.post("/datasources/files", json={"name": f"Shop {uuid.uuid4().hex[:6]}", "items": items})
+        if r.status_code == 201:
+            self.id = r.json()["id"]
+        return r
+
+    def load(self, *items, **b):
+        return self.api.post(f"/datasources/{self.id}/files", json={"items": items, **b})
+
+    def rows(self, sql): return Source.rows(self, sql)
+    ok, run, post, get, live = Source.ok, Source.run, Source.post, Source.get, Source.live
+
+    def types(self, name): return {c["name"]: c["nativeType"] for c in self.live()[name]["columns"]}
+
+
+@pytest.fixture
+def shop(api, tmp_path):
+    made = Shop(api, tmp_path)
+    yield made
+    if made.id:
+        api.delete(f"/datasources/{made.id}")
+
+
+def test_files_with_the_same_columns_fill_one_table(shop):
+    jan = shop.item("jan.csv", "Order ID,Amount\n1,5\n2,6\n", "orders")
+    feb = shop.item("feb.csv", " amount ,ORDER id\n7,3\n", "orders", "add")  # another order, case and spaces
+    staff = shop.item("staff.csv", "id,name\n1,Asha\n")
+    assert jan["key"] == feb["key"] != staff["key"]
+    assert shop.make(jan, feb, staff).status_code == 201
+    assert shop.rows("select order_id, amount from orders order by 1") == [[1, 5], [2, 6], [3, 7]] and shop.rows("select count(*) from staff") == [[1]]
+    # Later, twice, with what was written about the table.
+    shop.api.patch(f"/datasources/{shop.id}", json={"semanticYaml": shop.get()["semanticYaml"].replace("Loaded from jan.csv; feb.csv", "Every order")})
+    for n in (4, 5):
+        r = shop.load(shop.item(f"m{n}.csv", f"Order ID,Amount\n{n},1\n", "orders", "add"))
+        assert r.status_code == 200, r.text
+    d = shop.get()
+    assert [f["file"] for f in d["connection"]["sources"] if f["table"] == "orders"] == ["jan.csv", "feb.csv", "m4.csv", "m5.csv"]
+    assert yaml.safe_load(d["semanticYaml"])["tables"]["orders"]["description"] == "Every order" and d["changedTables"] == [] and d["status"] == "Connected"
+    # Loading the files again makes the table from all of them, once.
+    (shop.folder / "jan.csv").write_text("Order ID,Amount\n1,50\n")
+    assert shop.api.post(f"/datasources/{shop.id}/refresh", json={}).status_code == 200
+    assert shop.rows("select order_id, amount from orders order by 1") == [[1, 50], [3, 7], [4, 1], [5, 1]]
+    # Under a new name they stay together; removing the table removes all of it, and that can be undone.
+    shop.ok("alter table orders rename to sales")
+    assert {f["table"] for f in shop.get()["connection"]["sources"]} == {"sales", "staff"}
+    assert shop.load(remove=["sales"], lose=["sales"]).status_code == 200 and [f["table"] for f in shop.get()["connection"]["sources"]] == ["staff"]
+    shop.api.post(f"/datasources/{shop.id}/undo-load")
+    assert shop.rows("select count(*) from sales") == [[4]]
+
+
+def test_adding_rows_keeps_changes_from_the_sql_editor(shop):
+    shop.make(shop.item("a.csv", "id,v\n1,x\n", "t"))
+    shop.ok("update t set v = 'mine'; create table own as select 9 as id, 'o' as v")
+    assert shop.load(shop.item("b.csv", "id,v\n2,y\n", "t", "add")).status_code == 200
+    assert shop.rows("select v from t order by id") == [["mine"], ["y"]] and shop.get()["changedTables"] == ["t"]
+    # Also into a table of their own: loading its file again would lose the rest, so that asks.
+    assert shop.load(shop.item("c.csv", "id,v\n3,z\n", "own", "add")).status_code == 200
+    assert shop.rows("select id from own order by 1") == [[3], [9]] and shop.get()["changedTables"] == ["own", "t"]
+    assert shop.api.post(f"/datasources/{shop.id}/refresh", json={"lose": ["t"]}).json()["detail"]["code"] == "WOULD_LOSE"
+
+
+@pytest.mark.parametrize("text", ["id\n2\n", "id,v,more\n2,y,z\n", "id,w\n2,y\n"])
+def test_other_columns_never_go_into_a_table(shop, text):
+    shop.make(shop.item("a.csv", "id,v\n1,x\n", "t"))
+    r = shop.load(shop.item("good.csv", "id,v\n5,g\n", "t", "add"), shop.item("b.csv", text, "t", "add"))
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "OTHER_COLUMNS"
+    assert shop.rows("select id from t") == [[1]] and len(shop.get()["connection"]["sources"]) == 1  # all or nothing
+
+
+def test_a_new_table_never_takes_the_place_of_another(shop):
+    a = shop.item("a.csv", "id,v\n1,x\n", "t")
+    r = shop.make(a, shop.item("b.csv", "q\n1\n", "t"))
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "SAME_NAME"
+    shop.make(a)
+    r = shop.load(shop.item("b.csv", "q\n1\n", "t"))
+    assert r.status_code == 400 and "already a table called t" in r.json()["detail"]["message"] and shop.rows("select v from t") == [["x"]]
+    assert shop.load(shop.item("b.csv", "q\n1\n", "t", "")).status_code == 200 and shop.rows("select q from t") == [[1]]  # asked for
+
+
+@pytest.mark.parametrize("header, same", [
+    ("1,2026-01-02,x", False), ("id,id", False), ("id,", False), ("名前,年齢", False), ("Größe,Grüße", False), ("Amount ($),id", True)])
+def test_names_that_say_nothing_never_match(shop, header, same):
+    assert bool(shop.item("a.csv", f"{header}\n{','.join('3' for _ in header.split(','))}\n")["key"]) == same
+
+
+def test_an_amount_in_another_unit_is_another_column():
+    assert store.columns_key(["Amount ($)", "id"]) != store.columns_key(["Amount (%)", "id"]) and store.columns_key(["Order_ID"]) == store.columns_key([" order id "])
+
+
+@pytest.mark.parametrize("first, then, type_, rows", [
+    ("5", "2.50", "DECIMAL(21,2)", ["5.00", "2.50"]),  # whole numbers become decimals
+    ("1.5", "2.125", "DECIMAL(20,3)", ["1.500", "2.125"]),
+    ("1.5", "7", "DECIMAL(18,1)", ["1.5", "7.0"]),
+    ("9007199254740993", "1e300", None, "need a kind of number"),  # would change what is there
+    ("5", "n/a", None, '"n/a" in v, row 1 of b.csv, is not a whole number'),
+    ("2026-01-02", "2026-01-03 10:00", "TIMESTAMP", ["2026-01-02 00:00:00", "2026-01-03 10:00:00"]),
+    ("2026-01-02", "02/01/2026", None, "is not a date"),
+    ("true", "maybe", None, "is not yes or no"),
+    ("abc", "5", "VARCHAR", ["abc", "5"]),
+    ("", "5", "BIGINT", [None, "5"]),  # had no value until now
+    ("5", "", "BIGINT", ["5", None]),
+])
+def test_values_of_another_type_are_never_changed(shop, first, then, type_, rows):
+    shop.make(shop.item("a.csv", f"id,v\n1,{first}\n", "t"))
+    r = shop.load(shop.item("b.csv", f"id,v\n2,{then}\n", "t", "add"))
+    if type_:
+        assert r.status_code == 200, r.text
+        assert shop.types("t")["v"] == type_ and shop.rows("select v::varchar from t order by id") == [[x] for x in rows]
+    else:
+        assert r.status_code == 400 and r.json()["detail"]["code"] == "OTHER_TYPES" and rows in r.json()["detail"]["message"]
+        assert shop.rows("select count(*) from t") == [[1]] and "Nothing was loaded" in r.json()["detail"]["hint"]
+
+
+def test_every_excel_sheet_can_go_into_the_same_table(s):
+    book = openpyxl.Workbook()
+    for n, name in enumerate(("North", "South"), 1):
+        sheet = book.create_sheet(name)
+        for row in (["Customer ID", "Name"], [n * 10, name]):
+            sheet.append(row)
+    book.save(s.folder / "more.xlsx")
+    items = [{**i, "table": "customers", "mode": "add"} for i in s.preview("more.xlsx") if i["sheet"] in ("North", "South")]
+    assert s.api.post(f"/datasources/{s.id}/files", json={"items": items}).status_code == 200
+    assert s.rows("select name from customers order by customer_id") == [["Asha"], ["Birla"], ["North"], ["South"]]

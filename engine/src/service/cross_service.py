@@ -25,12 +25,12 @@ from domain.models import DataSource, SemanticContext
 from domain.ports import DatabaseAdapter
 from llm import consent
 from llm.client import LLMOutputError, provider_error
-from llm.prompts import CROSS_SOURCE, CROSS_SYSTEM, MONGO_RULES, TOP_N, date_ranges
+from llm.prompts import CROSS_SOURCE, CROSS_SYSTEM, MONGO_RULES, TERMS_USED, TOP_N, date_ranges
 from repository import db, match_repo
 from security import sql_guard
 from security.personal import CLEAN, MASK, Checked, Personal, level
-from semantic import catalog
-from service.sql_query_service import SqlQueryService, checked, limits, may_send, run_capped, told
+from semantic import catalog, terms
+from service.sql_query_service import EVERY, SqlQueryService, checked, fits, limits, may_send, run_capped, told, used_schemas
 
 logger = get_logger(__name__)
 MAX_CHARS = 200_000_000  # ponytail: measured after a source was read; count while reading if someone runs out of memory
@@ -72,6 +72,15 @@ class Link:
         return frozenset({(self.left.ds.id, self.left_column), (self.right.ds.id, self.right_column)})
 
 
+def _plan_fits(plan: str | None, sources: list[Source]) -> bool:
+    """Whether an earlier plan uses only what questions use now."""
+    try:
+        queries = json.loads(plan)["queries"] if plan else {}
+        return all(fits(s.ctx, s.adapter.sqlglot_dialect, queries[s.table]) for s in sources if s.table in queries)
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 @contextmanager
 def _naming(ds: DataSource):
     """With several sources, an error must say which one."""
@@ -97,17 +106,20 @@ class CrossService:
         if left[0] == right[0]:
             raise ConnectorError("BAD_MATCH", "Match a column of one source with a column of another.")
         for ds_id, column in (left, right):
-            if column not in self._source(tenant_id, ds_id, set()).columns:
-                raise ConnectorError("BAD_MATCH", f"There is no column {column} in the chosen tables.")
+            if column not in self._source(tenant_id, ds_id, set(), EVERY).columns:
+                raise ConnectorError("BAD_MATCH", f"There is no column {column} in the selected tables.")
         match_repo.add(left, right)
 
-    def _source(self, tenant_id: str, ds_id: str, taken: set[str]) -> Source:
+    def _source(self, tenant_id: str, ds_id: str, taken: set[str], schemas=None) -> Source:
         try:
             ds, adapter = self.queries.ready(tenant_id, ds_id)
         except NotFound as e:
             raise ConnectorError("SOURCE_GONE", "One of these data sources was removed.", "Start a new question.") from e
         with _naming(ds), self.queries.watch(ds):
-            ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
+            try:
+                ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}", schemas)
+            except ConnectorError as e:
+                raise ConnectorError(e.code, f"{ds.name}: {e.message}", e.hint) from e if e.code in ("NO_TABLES", "CHOOSE_SCHEMAS") else e
         name = re.sub(r"[^a-z0-9]+", "_", ds.name.lower()).strip("_")[:30] or "source"
         name = f"s_{name}_rows" if name[0].isdigit() else f"{name}_rows"  # never a reserved word
         while name in taken:
@@ -118,18 +130,20 @@ class CrossService:
     # ── the question ──────────────────────────────────────────────────────
 
     def query(self, tenant_id: str, ids: list[str], question: str, history: list[dict] | None = None, user: str | None = None,
-              send_to: dict | None = None) -> dict:
+              send_to: dict | None = None, schemas: dict[str, list[str]] | None = None) -> dict:
         if not 2 <= len(ids) <= 3 or len(set(ids)) < len(ids):
             raise ConnectorError("BAD_SOURCES", "Choose two or three different data sources.")
         t0, taken = time.perf_counter(), set()
-        sources = [self._source(tenant_id, i, taken) for i in ids]
-        known = match_repo.ends(ids)
+        sources = [self._source(tenant_id, i, taken, (schemas or {}).get(i)) for i in ids]
+        there = {(s.ds.id, c) for s in sources for c in s.columns}
+        known = {m for m in match_repo.ends(ids) if m <= there}  # the others wait for a table that is not there now
         model, ask = consent.choose([s.ds for s in sources], send_to)
         if ask:  # nothing was sent
             return {"question": question, "status": "model_needed", "attempts": [], **ask}
         history = history or []
         for s in sources:
             history = may_send(s.ctx, history)
+        history = [t if _plan_fits(t.get("sql"), sources) else {**t, "sql": None} for t in history]
         messages = self._start(sources, known, question, history)
         fetched: dict[tuple[str, str], dict] = {}  # a repaired plan does not read the same rows again
         result: dict = {"question": question, "status": "failed", "attempts": [], "model": model}
@@ -155,6 +169,7 @@ class CrossService:
                     raise ConnectorError("ADVICE", " ".join(a for a, _ in advice if a))
                 result.update(status="ok", explanation=out.get("explanation", ""), assumptions=[*(out.get("assumptions") or []), *done.pop("said")], chart=out.get("chart"),
                               plan=json.dumps({k: out.get(k) for k in ("queries", "matches", "sql")}), warnings=[w for _, w in advice], **done)
+                result["terms"] = [t for s in sources if s.table in queries for t in terms.used(s.ctx.catalog, out.get("terms"), str(queries[s.table]))]
                 break
             except ConnectionFailed:
                 raise  # no other query can help
@@ -181,7 +196,7 @@ class CrossService:
             sources="\n\n".join(CROSS_SOURCE.format(
                 name=s.table, title=s.ds.name, dialect=s.adapter.dialect_name, currency=s.ds.currency,
                 rules=f"Limit rows with {TOP_N.get(s.adapter.dialect_name, 'LIMIT')}." if s.adapter.sqlglot_dialect else MONGO_RULES,
-                instructions=s.ds.instructions or "(none)", glossary=s.ctx.glossary_text or "(none)", schema=s.ctx.schema_text) for s in sources))}]
+                instructions=s.ds.instructions or "(none)", glossary=(s.ctx.glossary_text or "(none)") + (TERMS_USED if s.ctx.catalog.get("metrics") else ""), schema=s.ctx.schema_text) for s in sources))}]
         for t in history[-6:]:
             messages += [{"role": "user", "content": t.get("question", "")},
                          {"role": "assistant", "content": t.get("sql") or t.get("clarification") or "n/a"}]
@@ -250,7 +265,7 @@ class CrossService:
             last = Personal(tables, "main").check(safe, "duckdb")
             rows = last.cover(run_capped(joined, last.run, config.SQL_MAX_ROWS, config.SQL_TIMEOUT_MS))
         return {"sql": safe, **rows, "said": last.said(rows), "matched": matched, "sources": [
-            {"id": s.ds.id, "name": s.ds.name, "table": s.table, "sql": sql, "rowCount": r["rowCount"], "elapsedMs": r["elapsedMs"], "cut": r["truncated"]}
+            {"id": s.ds.id, "name": s.ds.name, "table": s.table, "sql": sql, "rowCount": r["rowCount"], "elapsedMs": r["elapsedMs"], "cut": r["truncated"], **used_schemas(s.ctx, s.adapter, [sql])}
             for s, sql, r in parts]}, advice
 
     @staticmethod
