@@ -2,7 +2,7 @@
 
 1. Set the new `version` in `package.json` ([semver](https://semver.org)), run `npm install --package-lock-only`, add the section to `CHANGELOG.md`, with the date, and write [the release notes](.github/release-notes.md).
 2. Merge that to `main`. The [release workflow](.github/workflows/release.yml) builds the installers for macOS (Apple silicon and Intel), Windows and Linux. The Linux installers are built [on an old system in Docker](scripts/linux.Dockerfile), and the `.deb` is [installed and opened](scripts/check-deb.sh) on clean Ubuntu systems. Each build also walks through the packaged app.
-3. When all of that and [CI](.github/workflows/ci.yml) have passed on that commit, the workflow makes a draft release. If something failed, there is none: start the failed job again, or merge a fix.
+3. When all of that and [CI](.github/workflows/ci.yml) have passed on that commit, the workflow makes a draft release. If something failed, there is none: start the failed job again, or merge a fix. A job that is cancelled after 15 minutes without a single step got no machine from GitHub, which happens with macOS on Apple silicon: choose **Re-run failed jobs**, if need be at another time of day.
 4. Open the draft under **Releases**, check that all installers are there, read the notes and publish it. GitHub makes the tag then. Nothing is published without you.
 5. Then update [the website](#the-website).
 
