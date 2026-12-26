@@ -42,6 +42,15 @@ READ_ALL = 60  # up to this many collections, the fields of all are read at once
 BANNED_ANYWHERE = {"$out", "$merge", "$unionWith", "$function", "$accumulator", "$where"}
 
 
+def _address(host: str) -> str:
+    """What the driver connects to: for this name only IPv4."""
+    return "127.0.0.1" if host.lower() == "localhost" else host
+
+
+def _in_uri(host: str) -> str:
+    return f"[{host}]" if ":" in host else host  # an IPv6 address
+
+
 def _check_sign_in_part(uri: str) -> None:
     """user:password@ of a connection string. The driver's own errors for it are for programmers. Never quotes any of it."""
     rest = uri.partition("://")[2]
@@ -208,7 +217,7 @@ class MongoAdapter(DatabaseAdapter):
         if c.mode == "uri" and c.uri:
             hosts = re.split(r"[/?]", c.uri.split("://", 1)[-1], maxsplit=1)[0].rsplit("@", 1)[-1]
         else:
-            hosts = c.host if c.srv else f"{c.host}:{c.port or 27017}"
+            hosts = c.host if c.srv else f"{_in_uri(c.host)}:{c.port or 27017}"
         return f"{hosts.lower()}/{self.default_schema()}"
 
     @property
@@ -256,8 +265,7 @@ class MongoAdapter(DatabaseAdapter):
             if "%2f" in host.lower():  # a socket file on this computer
                 return False
             try:
-                # the driver uses only IPv4 for this name
-                sock = socket.create_connection(("127.0.0.1" if host == "localhost" else host, port), timeout=min(self.cfg.timeout, 5))
+                sock = socket.create_connection((_address(host), port), timeout=min(self.cfg.timeout, 5))
             except (OSError, UnicodeError):
                 continue
             with sock:
@@ -300,7 +308,7 @@ class MongoAdapter(DatabaseAdapter):
         check_host(c.host, int(c.port or 27017), must_resolve=not c.srv)
         scheme = "mongodb+srv" if c.srv else "mongodb"
         auth = f"{quote_plus(c.username)}:{quote_plus(c.password)}@" if c.username and not c.x509 else ""
-        host = c.host if c.srv else f"{c.host}:{c.port or 27017}"
+        host = c.host if c.srv else f"{_in_uri(c.host)}:{c.port or 27017}"
         params = [f"authSource={quote_plus(c.auth_source or 'admin')}"]
         if c.replica_set:
             params.append(f"replicaSet={quote_plus(c.replica_set)}")
@@ -425,7 +433,7 @@ class MongoAdapter(DatabaseAdapter):
             hosts = self._hosts()
             by_name = c.mode != "uri" or not c.uri or (c.uri.lower().startswith("mongodb://") and "%2f" not in hosts[0][0].lower())
             if len(hosts) == 1 and by_name and not self._srv:
-                resolve_and_reach(*hosts[0], c.timeout, steps, "MongoDB")
+                resolve_and_reach(*hosts[0], c.timeout, steps, "MongoDB", _address(hosts[0][0]))
             else:
                 steps["dns"].state = steps["net"].state = "passed"
                 steps["dns"].detail = "Resolved through the driver (SRV)" if self._srv else f"{len(hosts)} servers" if len(hosts) > 1 else None

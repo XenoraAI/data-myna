@@ -174,6 +174,24 @@ def test_no_answer_is_not_a_server_without_tls():
     assert MongoAdapter(ConnectionConfig(host="c0.example", srv=True, ssl_mode="prefer"))._use_tls()
 
 
+def test_localhost_is_tried_where_the_driver_tries_it():
+    """The driver uses only IPv4 for this name, so a server on ::1 is not reached by it."""
+    try:
+        s = socket.create_server(("::1", 0), family=socket.AF_INET6)
+    except OSError:
+        pytest.skip("no IPv6 here")
+    with s:
+        for host in ("localhost", "LOCALHOST"):
+            got = MongoAdapter(ConnectionConfig(host=host, port=str(s.getsockname()[1]), ssl_mode="disable", connect_timeout_sec=2)).test()
+            assert step(got, "net").state == "failed" and "Nothing is listening on" in got.error["hint"], got.error
+            assert step(got, "dns").detail == "127.0.0.1"
+
+
+def test_an_ipv6_address_in_the_fields():
+    a = MongoAdapter(ConnectionConfig(host="::1", port="27018", database="shop"))
+    assert a._uri().startswith("mongodb://[::1]:27018/shop?") and a.place() == "[::1]:27018/shop"
+
+
 def test_a_ca_certificate_is_checked_with_the_default_option():
     assert PostgresAdapter(ConnectionConfig(ssl_mode="prefer", ca_cert=pem(CA))).ssl_mode({}) == "verify-ca"
 

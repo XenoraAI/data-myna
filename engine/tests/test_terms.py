@@ -10,6 +10,7 @@ import yaml
 from test_agent_service import ToolLLM
 from test_cross_sources import Script, api, files  # noqa: F401  (fixtures)
 from test_editor_places import URLS
+from switch_places import connection
 from test_question_schemas import PG, make, pg, pg_place  # noqa: F401
 
 from adapters import get_adapter
@@ -273,8 +274,7 @@ def test_on_mongodb(api, ai):  # noqa: F811
             for db in ("dmt_shop", "dmt_crm"):
                 c.drop_database(db)
                 c[db].orders.insert_many([{"amount": 5, "paid_on": None, "status": s, "lines": [{"qty": 2}], "to": {"city": "Bonn"}} for s in ("open", "done")])
-            uri = URLS["mongodb"]
-            i = make(api, "mongodb", {"mode": "uri", "uri": uri, "sslMode": "disable", "database": "dmt_shop"} if "?" not in uri else {"mode": "uri", "uri": uri.replace("/?", "/dmt_shop?"), "sslMode": "disable"}, ["dmt_shop.orders"])
+            i = make(api, "mongodb", connection("mongodb", "dmt_shop", "uri"), ["dmt_shop.orders"])
             stages = lambda *s: json.dumps(list(s))  # noqa: E731
             ai.replies = [{"terms": [
                 term("Total", '{"$sum": "$amount"}', ["orders"]), term("Unpaid", '{"paid_on": null}', ["orders"]), term("Pieces", stages({"$unwind": "$lines"}, {"$group": {"_id": None, "n": {"$sum": "$lines.qty"}}}), ["orders"]),

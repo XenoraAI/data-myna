@@ -84,12 +84,14 @@ def reach_hint(host: str, port: int, product: str, refused: bool) -> str:
     return "Check the host and port, and that the firewall lets this computer in (some networks need a VPN)."
 
 
-def resolve_and_reach(host: str, port: int, timeout: int, steps: dict[str, Step], product: str) -> None:
-    """DNS + TCP steps, shared by every network connector. Raises ConnectorError on failure."""
+def resolve_and_reach(host: str, port: int, timeout: int, steps: dict[str, Step], product: str, address: str = "") -> None:
+    """DNS + TCP steps, shared by every network connector. Raises ConnectorError on failure.
+    address: what the driver connects to, if that is not simply the host."""
+    address = address or host
     s = steps["dns"]
     t0 = time.perf_counter()
     try:
-        addrs = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addrs = socket.getaddrinfo(address, port, type=socket.SOCK_STREAM)
         s.state, s.detail = "passed", addrs[0][4][0]
     except socket.gaierror as e:
         s.state, s.detail = "failed", str(e)
@@ -100,7 +102,7 @@ def resolve_and_reach(host: str, port: int, timeout: int, steps: dict[str, Step]
     s = steps["net"]
     t0 = time.perf_counter()
     try:
-        with socket.create_connection((host, port), timeout=timeout) as sock:  # tries every address of the name
+        with socket.create_connection((address, port), timeout=timeout) as sock:  # tries every address of the name
             steps["dns"].detail = sock.getpeername()[0]
         s.state = "passed"
     except OSError as e:
