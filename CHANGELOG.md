@@ -57,7 +57,12 @@ Versions follow [semver](https://semver.org).
 - Fields no longer says that a password is saved when only a connection string is.
 - A table that changed before you save the connection, or before you come back to an earlier database, is noticed as with Refresh: new columns are used, and what names a column that is gone is kept and shown under "Needs attention". Before, new columns could stay unknown, and a verified question could disappear without a word.
 - Adding files: the page says how to choose several at once, and says so when a file is already in the list. Before, choosing it again did nothing and gave no reason. A double click on "Choose files" no longer asks for a second file window.
+- Files that you add after going back to the first step are loaded with Continue. Before, only the button "Load" kept them, and Continue threw them away without a word. In the settings, leaving with files that are not loaded yet asks first.
+- Several files can fill one table. When files have the same columns as each other, or as a table that is already there, the app asks once for each group and you tick the files that go in. Nothing is joined unless you choose it. The order of the columns, capital letters and spaces do not matter; a file with other columns always gets a table of its own.
+- A value that does not fit the column it would go into is named, with its row, and then nothing is loaded. A column of whole numbers becomes decimals, or dates become dates with a time, when no value changes by that. The app warns when the rows of a file would be there twice.
+- Each file has a "Table name" that you can change before it is loaded, also in the settings of a data source. A new file no longer replaces a table just because it has the same name: that has its own tick box.
 - In the SQL Editor, a new query no longer starts on a data source that was deleted.
+- "Load the files again" makes such a table from all of its files, and removing it removes the rows of all of them. Version 1.2.0 knows only one file for each table: if you go back to it, do not load the files again there, or only the rows of the last file stay.
 
 ## 1.2.0, not released yet
 

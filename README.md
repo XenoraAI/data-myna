@@ -36,7 +36,7 @@ The [guide](docs/guide.html) explains each of these step by step. It is a web pa
 | | |
 |---|---|
 | **Databases** | PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB |
-| **Files** | CSV, Excel (.xlsx), JSON |
+| **Files** | CSV, Excel (.xlsx), JSON. Files with the same columns can fill one table |
 | **AI** | Anthropic, OpenAI, Google Gemini, DeepSeek, Mistral, or a local server such as Ollama or LM Studio |
 
 ## Download

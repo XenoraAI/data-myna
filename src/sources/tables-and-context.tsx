@@ -39,7 +39,7 @@ export function newsLines({ moved, changes }: News, noun: string): string[] {
 
 interface Props { s: DatasourceDetail; done: (s: DatasourceDetail, text?: string) => void; refresh: () => void; refreshing: boolean; news?: News; onNews: (n?: News) => void; first: Part; /** Loaded files: what belongs to them, above the list. */ files?: ReactNode; /** The source is being added: the steps have the buttons, and save with this. */ saver?: Saver }
 /** What a step has to save before the next one. Throws what is wrong. */
-export type Saver = RefObject<{ data?: () => Promise<void>; answers?: () => Promise<void>; /** The tables are there. */ onRead: () => void }>;
+export type Saver = RefObject<{ data?: () => Promise<void>; answers?: () => Promise<void>; /** Loads the files that were chosen. False: the person is asked something first. */ files?: () => Promise<boolean>; /** The tables are there. */ onRead: () => void }>;
 
 export function TablesAndContext({ s, done, refresh, refreshing, news, onNews, first, files, saver }: Props) {
   const noun = nounOf(s.connector), hasAi = !!ai.use()?.defaultModel;

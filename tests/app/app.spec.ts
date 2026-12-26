@@ -598,7 +598,7 @@ test("several files: at once, one after the other, and the same one again", asyn
   await pick(targets, twin);
   await choose.click();
   await expect(rows).toHaveCount(4);
-  expect(new Set(await main.getByLabel("Table", { exact: true }).evaluateAll((all) => all.map((x) => (x as HTMLInputElement).value))).size).toBe(4);
+  expect(new Set(await main.getByLabel("Table name", { exact: true }).evaluateAll((all) => all.map((x) => (x as HTMLInputElement).value))).size).toBe(4);
   // The same file, and one that cannot be read beside a good one that was left out before.
   await main.getByRole("button", { name: "Leave out" }).nth(2).click();
   await expect(rows).toHaveCount(3);
@@ -611,6 +611,18 @@ test("several files: at once, one after the other, and the same one again", asyn
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await shot("150-several-files-dark");
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  // Nothing goes on while a file is still being read, or it would be left out.
+  await main.getByRole("button", { name: "Leave out" }).first().click();
+  await pick(big);
+  let read = () => {};
+  const held = new Promise<void>((done) => { read = done; });
+  await page.route("**/files/preview", async (r) => { await held; await r.continue(); });
+  await choose.click();
+  await expect(main.getByText("Reading the file")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  read();
+  await expect(rows).toHaveCount(4);
+  await page.unroute("**/files/preview");
   // Closed without a choice: nothing changes. Then all of them are loaded.
   await pick();
   await choose.click();
@@ -620,6 +632,122 @@ test("several files: at once, one after the other, and the same one again", asyn
   await expect(main.getByText("4 of 4 selected", { exact: true })).toBeVisible();
   await main.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove it" }).click();
+});
+
+test("more files after going back, in one table or their own, and later in the settings", async () => {
+  test.setTimeout(120_000);
+  const main = page.getByRole("main"), listed = () => page.getByRole("button", { name: /^(Preview \d|Hide preview)/ }), choose = () => page.getByRole("button", { name: "Choose files" }).click();
+  const file = (name: string, text: string) => { const at = path.join(userData, name); writeFileSync(at, text); return at; };
+  const orders = (n: number, status = "paid") => file(`orders-${n}.csv`, `Order ID,Amount,Status\n${n},${n * 10},${status}\n`);
+  const pick = async (...files: string[]) => { await app.evaluate(({ dialog }, files) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files }); }, files); await choose(); };
+  const both = async (name: string) => { await shot(name); await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(`${name}-dark`); await page.evaluate(() => document.documentElement.classList.remove("dark")); };
+  /** What is loaded, straight from the engine. */
+  const rows = async (sql: string) => page.evaluate(async (sql) => { const { url, token } = await window.desktop.engine() as { url: string; token: string }; const h = { Authorization: `Bearer ${token}`, "content-type": "application/json" };
+    const s = (await (await fetch(`${url}/datasources`, { headers: h })).json()).find((x: { name: string }) => x.name === "Shop files");
+    return (await (await fetch(`${url}/datasources/${s.id}/run`, { method: "POST", headers: h, body: JSON.stringify({ runId: crypto.randomUUID(), sql }) })).json()).results[0].rows; }, sql);
+  const table = (n = 0) => page.getByLabel("Table name", { exact: true }).nth(n);
+
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await pick(orders(1), orders(2), file("staff.csv", "id,name\n1,Asha\n"));
+  await expect(listed()).toHaveCount(3);
+  // Nothing is joined unasked. Then one table, with a name of their own.
+  const ask = page.getByRole("group", { name: "orders-1.csv and orders-2.csv have the same columns. Put them in one table?" });
+  await expect(ask.getByRole("radio", { name: "Separate tables" })).toBeChecked();
+  await expect(table(1)).toHaveValue("orders_2");
+  await ask.getByRole("radio", { name: "One table" }).check();
+  await expect(ask.getByRole("checkbox")).toHaveCount(2);
+  await ask.getByLabel("Table name").fill("staff");
+  await expect(ask.getByRole("alert")).toHaveText("Two tables would have this name.");
+  await expect(main.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  await ask.getByLabel("Table name").fill("orders");
+  await both("151-one-table");
+  await goOn();
+  await expect(main.getByText("2 of 2 selected", { exact: true })).toBeVisible();
+
+  // Back, more files, and Continue: this is where they were lost.
+  await main.getByRole("button", { name: "Back", exact: true }).click();
+  await pick(orders(3), file("stores.csv", "store,city\nA,Pune\n"));
+  await expect(listed()).toHaveCount(2);
+  const more = page.getByRole("group", { name: "orders-3.csv has the same columns as the table orders. Add its rows to that table?" });
+  await expect(more.getByRole("radio", { name: "A new table" })).toBeChecked();
+  await more.getByRole("radio", { name: "Add to orders" }).check();
+  await expect(page.getByText("Different columns: a new table.")).toHaveCount(1);
+  await table().fill("branches");
+  await both("152-after-back");
+  await goOn();
+  await expect(main.getByText("3 of 3 selected", { exact: true })).toBeVisible();
+  // And once more, dropped this time.
+  await main.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(listed()).toHaveCount(0);
+  const input = await page.evaluateHandle(() => { const i = document.createElement("input"); i.type = "file"; i.id = "dropped"; document.body.append(i); return i; });
+  await input.asElement()!.setInputFiles(file("cities.csv", "city,people\nPune,5\n"));
+  await page.evaluate(() => { const data = new DataTransfer(), i = document.getElementById("dropped") as HTMLInputElement; data.items.add(i.files![0]); i.remove();
+    [...document.querySelectorAll("p")].find((p) => p.textContent === "Drop CSV, Excel or JSON files here")!.parentElement!.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data })); });
+  await expect(listed()).toHaveCount(1);
+  await goOn();
+  await expect(main.getByText("4 of 4 selected", { exact: true })).toBeVisible();
+  await finish("Shop files");
+  expect(await rows("select order_id from orders order by 1")).toEqual([[1], [2], [3]]);
+
+  // In the settings: a value that does not fit is said, and nothing is loaded.
+  const settings = async () => { await nav("Data sources"); await page.getByRole("button", { name: "Settings for Shop files" }).click(); await page.getByRole("button", { name: /^Files and Read-only/ }).click(); };
+  const load = (n: string) => page.getByRole("button", { name: `Load ${n}` }).click();
+  await settings();
+  await pick(file("orders-4.csv", "Order ID,Amount,Status\n4,free,paid\n"));
+  await page.getByRole("radio", { name: "Add to orders" }).check();
+  await load("1 file");
+  await expect(page.getByRole("alert")).toContainText('"free" in amount, row 1 of orders-4.csv, is not a whole number');
+  await page.getByRole("button", { name: "Leave out" }).click();
+  // Several: one of them a second time, which is not ticked by itself.
+  await pick(orders(5), orders(6), orders(1));
+  const again = page.getByRole("group", { name: /^orders-5\.csv, orders-6\.csv and orders-1\.csv have the same columns as the table orders\. Add their rows/ });
+  await again.getByRole("radio", { name: "Add to orders" }).check();
+  await expect(again.getByRole("checkbox", { name: "orders-1.csv" })).not.toBeChecked();
+  await expect(again.getByRole("status")).toHaveText("orders-1.csv was already added to orders. With it, its rows would be there twice.");
+  await both("153-in-the-settings");
+  // Leaving would lose them, so that asks.
+  await nav("Quality");
+  await expect(page.getByRole("dialog")).toContainText("Leave without saving?");
+  await page.getByRole("button", { name: "Stay here" }).click();
+  await page.getByRole("button", { name: "Leave out" }).nth(2).click();
+  await load("2 files");
+  await expect(page.getByText("Files added")).toBeVisible();
+  await expect(listed()).toHaveCount(0);
+
+  // After quitting and starting, twice.
+  await app.close();
+  await open();
+  await settings();
+  await expect(page.getByText("orders-6.csv")).toBeVisible();
+  await pick(orders(7), file("orders-8.csv", "Order ID,Amount\n8,80\n"));
+  await page.getByRole("radio", { name: "Add to orders" }).check();
+  await page.getByRole("button", { name: /^Preview 2/ }).click();
+  await expect(page.getByText("Compared with orders: without status.")).toBeVisible();
+  await table().fill("orders");
+  await expect(page.getByRole("alert")).toHaveText("There is already a table called orders.");
+  await expect(page.getByRole("button", { name: "Load 2 files" })).toBeDisabled();
+  await table().fill("short_orders");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(880, 700));
+  await page.getByRole("radio", { name: "Add to orders" }).scrollIntoViewIfNeeded();
+  await both("154-narrow");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
+  await load("2 files");
+  await expect(listed()).toHaveCount(0);
+  await pick(orders(9));
+  await page.getByRole("radio", { name: "Add to orders" }).check();
+  await load("1 file");
+  await expect(listed()).toHaveCount(0);
+  expect(await rows("select order_id, amount from orders order by 1")).toEqual([1, 2, 3, 5, 6, 7, 9].map((n) => [n, n * 10]));
+  expect(await rows("select order_id from short_orders")).toEqual([[8]]);
+  await shot("155-files-of-a-table");
+  // The same file again, in place of its table: only when that is ticked.
+  await pick(file("cities.csv", "city,people\nBonn,6\n"));
+  await page.getByRole("checkbox", { name: /^Replace the table cities/ }).check();
+  await load("1 file");
+  await expect(listed()).toHaveCount(0);
+  expect(await rows("select city from cities")).toEqual([["Bonn"]]);
 });
 
 test("add a CSV file and change a data source", async () => {

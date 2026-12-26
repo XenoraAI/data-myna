@@ -1,14 +1,15 @@
 import { APP_NAME } from "@/lib/name";
 import { ArrowLeft, ChevronDown, FileSpreadsheet, MoreHorizontal, Pencil, RefreshCw, Undo2, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, toError, type ApiError, type Connection, type DatasourceDetail, type FilePreview, type Moved } from "@/lib/api";
+import { api, ApiError, toError, type Connection, type DatasourceDetail, type Moved, type Schema } from "@/lib/api";
 import { CURRENCIES } from "@/lib/nlsql/format";
 import { cannotChange, isReadOnly, TurnOffReadOnly } from "@/editor/confirm-changes";
 import { ai, currentSource, goneName, ifSaved, keys, leaveNow, loadSources, modelGone, newQuery, setUnsaved, toast, toastError, view } from "@/lib/state";
 import { Page } from "@/ui/header";
 import { Button, Checkbox, Confirm, cx, Dialog, ErrorNote, Field, IconButton, Input, Menu, Select, Spinner, StatusDot, useAction } from "@/ui/primitives";
 import { ConnectionStep } from "./connection-form";
-import { FilePicker, filesReady, toItems } from "./file-picker";
+import { FilePicker } from "./file-picker";
+import { filesReady, labelOf, toItems, type Picked, type There } from "./file-tables";
 import { forgetJob, jobs } from "./describing";
 import { emptyConnection, kindName } from "./kinds";
 import { openings } from "./openings";
@@ -21,14 +22,40 @@ interface Props { s: DatasourceDetail; done: (s: DatasourceDetail, text?: string
 const saved = (s: DatasourceDetail, text: string) => (s.enrichError ? `${text}, but the AI descriptions failed: ${s.enrichError}` : text);
 
 /** What belongs to loaded files, above the list of their tables. */
-function Files({ s, done, describing, first = false }: Props & { /** Open at once. */ first?: boolean }) {
-  const [items, setItems] = useState<FilePreview[]>([]);
-  const [open, setOpen] = useState(first);
+function Files({ s, done, describing, saver }: Props & { /** The source is being added: open at once, and "Continue" loads what was chosen. */ saver?: Saver }) {
+  const [items, setItems] = useState<Picked[]>([]);
+  const [reading, setReading] = useState(false);
+  const [schema, setSchema] = useState<Schema>();
+  const [open, setOpen] = useState(!!saver);
   const [removing, setRemoving] = useState<string>();
   const { busy, error, run } = useAction();
   const hasAi = !!ai.use()?.defaultModel;
-  const list = s.connection.sources ?? [];
+  const from = s.connection.sources ?? [], list = [...new Set(from.map((f) => f.table))].map((table) => ({ table, files: from.filter((f) => f.table === table) }));
   const { load, dialog } = useLoading();
+  useEffect(() => { api.schema(s.id).then(setSchema, () => {}); }, [s.id, s.updatedAt]); // without it, the engine still says when a name is taken
+  const there: There[] = [...list.map((t) => t.table).filter((t) => !schema?.tables.some((x) => x.name.toLowerCase() === t)).map((name) => ({ name, columns: null })),
+    ...(schema?.tables ?? []).map((t) => ({ name: t.name.toLowerCase(), columns: t.kind === "table" ? t.columns.map((c) => c.name) : null }))]
+    .map((t) => ({ ...t, changed: s.changedTables.includes(t.name), from: from.filter((f) => f.table === t.name) }));
+  const send = () => load(async (lose) => { const n = await api.updateFiles(s.id, { items: toItems(items, there), enrich: hasAi && !saver, lose }); setItems([]); done(n, saved(n, "Files added")); });
+  const waiting = describing && "AI is describing the tables. You can load files when it is done.";
+  const keep = () => setUnsaved(items.length ? () => setItems([]) : null, "files");
+  useEffect(() => { keep(); return () => setUnsaved(null, "files"); }, [items]);
+  const loadNow = () => {
+    setUnsaved(null, "files"); // these are not lost: only other changes are asked about
+    ifSaved(() => { setItems(items); void run(send); });
+    keep();
+  };
+  useEffect(() => {
+    if (!saver) return;
+    saver.current.files = async () => {
+      if (reading) throw new ApiError("The files are still being read.");
+      if (!items.length) return true;
+      if (waiting) throw new ApiError(waiting);
+      if (!filesReady(items, there)) throw new ApiError("Give each table a name of its own first.");
+      return send();
+    };
+    return () => { saver.current.files = undefined; };
+  });
   return (
     <div className="space-y-5">
       <div className="rounded-xl border">
@@ -44,18 +71,21 @@ function Files({ s, done, describing, first = false }: Props & { /** Open at onc
             {list.map((f) => (
               <li key={f.table} className="flex items-center gap-3 px-3 py-2.5">
                 <FileSpreadsheet className="size-5 shrink-0 text-accent" />
-                <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs font-medium">{f.table}</span><span className="block truncate text-xs text-muted" title={f.path}>{f.file}{f.sheet && `, ${f.sheet}`}</span></span>
+                <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs font-medium">{f.table}</span>{f.files.map((x, n) => <span key={n} className="block truncate text-xs text-muted" title={x.path}>{labelOf(x)}</span>)}</span>
                 {s.changedTables.includes(f.table) && <span className="shrink-0 text-xs text-warn">Changed in the SQL Editor</span>}
                 {list.length > 1 && <IconButton label="Remove this table" icon={X} disabled={busy} onClick={() => ifSaved(() => setRemoving(f.table))} />}
               </li>
             ))}
           </ul>
           <section className="space-y-3">
-            <h2 className="font-medium">Add or replace files</h2>
-            <p className="text-muted">A file with the same table name replaces that table.</p>
-            <FilePicker items={items} taken={[]} onChange={setItems} />
+            <h2 className="font-medium">Add files</h2>
+            <p className="text-muted">Each file becomes a new table. If a file has the same columns as a table, you can add its rows there.</p>
+            <FilePicker items={items} reading={reading} setReading={setReading} there={there} onChange={setItems} />
             {error && <ErrorNote error={error} />}
-            {!!items.length && <Button variant="primary" busy={busy} disabled={!filesReady(items) || describing} onClick={() => ifSaved(() => void run(() => load(async (lose) => { const n = await api.updateFiles(s.id, { items: toItems(items), enrich: hasAi, lose }); setItems([]); done(n, saved(n, "Files added")); })))}>Load {items.length} {items.length === 1 ? "table" : "tables"}</Button>}
+            {!!items.length && !saver && <div className="flex flex-wrap items-center gap-3">
+              <Button variant="primary" busy={busy} disabled={reading || !filesReady(items, there) || describing} onClick={loadNow}>Load {items.length} {items.length === 1 ? "file" : "files"}</Button>
+              {waiting && <p className="text-muted">{waiting}</p>}
+            </div>}
           </section>
           <section className="space-y-3 border-t pt-5"><h2 className="font-medium">SQL Editor</h2><ReadOnly s={s} done={done} /></section>
         </div>}
@@ -65,7 +95,7 @@ function Files({ s, done, describing, first = false }: Props & { /** Open at onc
         <Button small icon={Undo2} disabled={busy} onClick={() => ifSaved(() => void run(() => load(async (lose) => done(await api.undoLoad(s.id, lose), "The last load was undone"), true)))}>Undo the last load</Button>
       </div>}
       {dialog}
-      {removing && <Confirm title={`Remove ${removing}?`} text={`The table is removed from ${APP_NAME}${s.changedTables.includes(removing) ? ", with the changes you made in the SQL Editor" : ""}. The original file is not touched.`} action="Remove table" onClose={() => setRemoving(undefined)} onConfirm={async () => done(await api.updateFiles(s.id, { remove: [removing], lose: s.changedTables.filter((t) => t === removing) }), "Table removed")} />}
+      {removing && <Confirm title={`Remove ${removing}?`} text={`The table is removed from ${APP_NAME}${from.filter((f) => f.table === removing).length > 1 ? `, with the rows of all its ${from.filter((f) => f.table === removing).length} files` : ""}${s.changedTables.includes(removing) ? ", with the changes you made in the SQL Editor" : ""}. The original files are not touched.`} action="Remove table" onClose={() => setRemoving(undefined)} onConfirm={async () => done(await api.updateFiles(s.id, { remove: [removing], lose: s.changedTables.filter((t) => t === removing) }), "Table removed")} />}
     </div>
   );
 }
@@ -73,11 +103,13 @@ function Files({ s, done, describing, first = false }: Props & { /** Open at onc
 /** Loads files. If that would replace what the person changed in the SQL Editor, the engine says so first, and they choose. */
 function useLoading() {
   const [asking, setAsking] = useState<{ tables: string[]; undo: boolean; go: () => Promise<void> }>();
+  /** False: it is not done yet, the person is being asked. */
   async function load(request: (lose: string[]) => Promise<void>, undo = false) {
-    try { await request([]); } catch (e) {
+    try { await request([]); return true; } catch (e) {
       const { code, tables } = toError(e);
       if (code !== "WOULD_LOSE") throw e;
       setAsking({ tables, undo, go: () => request(tables) });
+      return false;
     }
   }
   const names = asking?.tables.join(", ");
@@ -234,6 +266,7 @@ export function SourceDetail({ id, part, adding = false }: { id: string; part?: 
     const finish = () => { currentSource.set(id); newQuery.set({ n: newQuery.get().n + 1, sql: "", source: id }); setReady(true); }; // the SQL Editor opens on it next time, not on the last tab
     /** Saves what is there, then goes on. What cannot be saved is shown in its step. */
     const goOn = (to: Place | "end") => void steps.run(async () => {
+      if (tab === "connection" && (await saver.current.files?.()) === false) return;
       for (const p of ["data", "answers"] as const) {
         if (tab === "connection" || (p === "answers" && to === "answers")) continue;
         try { await saver.current[p]?.(); } catch (e) { setTab(p); throw e; }
@@ -249,7 +282,7 @@ export function SourceDetail({ id, part, adding = false }: { id: string; part?: 
         title={tab === "data" ? select.title : tab === "answers" ? "Say how to answer" : files ? "Add files" : `Connect to ${kindName(s.connector)}`}
         text={tab === "data" ? select.text : tab === "answers" ? "Optional. You can change this later in the settings." : files ? "Files are copied into a private database on this computer. The originals stay as they are." : "Your password is encrypted and stays on this computer."}>
         <Steps kind={s.connector} now={tab} />
-        {tab === "connection" && (files ? <Files {...props} first /> : connection)}
+        {tab === "connection" && (files ? <Files {...props} saver={saver} /> : connection)}
         <div hidden={tab !== "data"}>{data}</div>
         <div hidden={tab !== "answers"}><Answers {...props} saver={saver} /></div>
         {(files || tab !== "connection") && <div className="sticky bottom-4 z-10 mt-5 space-y-2.5 rounded-xl border bg-panel p-3 shadow-pop">
@@ -292,7 +325,7 @@ export function SourceDetail({ id, part, adding = false }: { id: string; part?: 
         {tab === "answers" && <Answers {...props} />}
       </div>
       {losing}
-      <Leaving text="Your changes to the tables, descriptions and rules are not saved yet." />
+      <Leaving text="What you changed here is not saved yet, and files you chose are not loaded." />
       <Dialog open={dialog === "rename"} onClose={() => setDialog(undefined)} title="Rename data source" footer={<><Button onClick={() => setDialog(undefined)}>Cancel</Button><Button variant="primary" disabled={!name.trim()} onClick={rename}>Rename</Button></>}>
         <Input autoFocus aria-label="Name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) rename(); }} />
       </Dialog>

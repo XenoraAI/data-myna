@@ -45,7 +45,7 @@ export interface Changes { new: string[]; gone: string[]; columns: { table: stri
 /** What "Describe with AI" added, already saved. complete: nothing is left without a description. */
 export interface Described extends DatasourceDetail { described: { table: string; itself: boolean; columns: string[] }[]; complete: boolean }
 
-export interface FileItem { path: string; file: string; sheet: string | null; delimiter: string | null; encoding: string | null; table: string }
+export interface FileItem { path: string; file: string; sheet: string | null; delimiter: string | null; encoding: string | null; table: string; /** To load it. new: refused when the table is there. add: its rows go into the table. Empty: it replaces the table. */ mode?: "" | "new" | "add"; /** The same for the same content. */ hash?: string | null; /** The same for the same columns; null when their names say nothing. */ key?: string | null }
 
 export interface DatasourceDetail extends Datasource {
   connection: Partial<Connection> & { sources?: FileItem[] };

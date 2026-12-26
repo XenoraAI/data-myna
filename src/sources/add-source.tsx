@@ -1,13 +1,14 @@
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, type Connection, type Connector, type FilePreview } from "@/lib/api";
+import { api, type Connection, type Connector } from "@/lib/api";
 import { defaultCurrency } from "@/lib/nlsql/format";
 import { loadSources, setUnsaved, sources, toastError, view } from "@/lib/state";
 import { Page } from "@/ui/header";
 import { Button, ErrorNote, Spinner, useAction } from "@/ui/primitives";
 import { ConnectionStep, type Submit } from "./connection-form";
 import { inDatabase, listDatabases } from "./database-picker";
-import { FilePicker, filesReady, toItems } from "./file-picker";
+import { FilePicker } from "./file-picker";
+import { filesReady, toItems, type Picked } from "./file-tables";
 import { emptyConnection, KindMark, kindName, KINDS } from "./kinds";
 import { Leaving, ReadOnlyBox, Steps } from "./steps";
 
@@ -24,7 +25,8 @@ function freeName(name: string) {
 export function AddSource() {
   const [kind, setKind] = useState<Connector>();
   const [typed, setTyped] = useState<Partial<Record<Connector, Connection>>>({}); // stays when another kind is looked at
-  const [items, setItems] = useState<FilePreview[]>([]);
+  const [items, setItems] = useState<Picked[]>([]);
+  const [reading, setReading] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const { busy, error, run } = useAction();
   const something = items.length > 0 || Object.keys(typed).length > 0;
@@ -46,7 +48,7 @@ export function AddSource() {
       <Page back={back} title="Add a data source" text="AI only reads your data. You can change it yourself in the SQL Editor, and you confirm every change first.">
         <div className="grid grid-cols-2 gap-3">
           <button type="button" onClick={() => setKind("files")} className="col-span-2 flex items-center gap-3.5 rounded-xl border p-4 text-left transition-colors hover:border-strong hover:bg-hover">
-            <KindMark kind="files" /><span><span className="block font-medium">Files</span><span className="text-muted">CSV, Excel or JSON. Each file becomes a table you can query.</span></span>
+            <KindMark kind="files" /><span><span className="block font-medium">Files</span><span className="text-muted">CSV, Excel or JSON. Each file becomes a table, or several fill one.</span></span>
           </button>
           {KINDS.map((k) => (
             <button key={k.id} type="button" onClick={() => setKind(k.id)} className="flex items-center gap-3.5 rounded-xl border p-4 text-left font-medium transition-colors hover:border-strong hover:bg-hover">
@@ -63,11 +65,11 @@ export function AddSource() {
       <Page back={back} title="Add files" text="Files are copied into a private database on this computer. The originals stay as they are.">
         <Steps kind={kind} now="connection" />
         <div className="space-y-5">
-          <FilePicker items={items} taken={[]} onChange={setItems} />
+          <FilePicker items={items} reading={reading} setReading={setReading} onChange={setItems} />
           <section className="space-y-3 border-t pt-5"><h2 className="font-medium">SQL Editor</h2><ReadOnlyBox kind={kind} checked={readOnly} onChange={setReadOnly} /></section>
           {error && <ErrorNote error={error} />}
           <div className="flex items-center gap-3">
-            <Button variant="primary" busy={busy} disabled={!filesReady(items)} onClick={() => run(async () => {
+            <Button variant="primary" busy={busy} disabled={reading || !filesReady(items)} onClick={() => run(async () => {
               const s = await api.createFromFiles({ name: freeName(items[0].file.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ")), items: toItems(items), enrich: false, settings: settings() });
               if (readOnly) await api.setReadOnly(s.id, "", true).catch(toastError); // the next steps show whether it is on
               await goOn(s);

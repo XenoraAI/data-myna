@@ -50,6 +50,7 @@ class FileItem(BaseModel):
     delimiter: str | None = None
     encoding: str | None = None
     table: str
+    mode: Literal["", "new", "add"] = ""  # new: refused when the table is there; add: its rows go into the table; "": replaces it
 
 
 class FilesBody(BaseModel):

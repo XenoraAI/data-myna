@@ -30,7 +30,7 @@ logger = get_logger(__name__)
 NAME = re.compile(r"^[^\x00-\x1f]{1,80}$")
 # What a loaded table remembers about its file, so "Refresh" can read it again.
 READ_ONLY_KEYS = ("readOnly", "allowChanges")  # the second: an earlier version (domain/models.py, read_only)
-FILE_KEYS = ("path", "file", "sheet", "delimiter", "encoding", "table")
+FILE_KEYS = ("path", "file", "sheet", "delimiter", "encoding", "table", "add", "hash", "key")
 
 
 def _text(v) -> str:
@@ -140,7 +140,7 @@ class DatasourceService:
                               b.tables, b.enrich, settings)
 
     def create_from_files(self, tenant_id: str, name: str, items: list[dict], enrich: bool, settings: dict) -> dict:
-        name, ds_id = self._name(tenant_id, name), self.repo.new_id()
+        name, ds_id, items = self._name(tenant_id, name), self.repo.new_id(), _marked(items)
         try:
             store.load(ds_id, items)
             adapter = self.queries.get_connection("files", store.connection(ds_id))
@@ -380,7 +380,7 @@ class DatasourceService:
     #   undo    there is a copy from before the last load
 
     def update_files(self, tenant_id: str, ds_id: str, items: list[dict], remove: list[str], enrich: bool = False, lose: list[str] = ()) -> dict:
-        """Adds tables, replaces those with the same name, removes the ones in `remove`. Tables that a person made in
+        """Adds tables and rows, replaces the tables of items without a mode, removes the ones in `remove`. Tables that a person made in
         the SQL Editor stay. lose: the changed tables that the person agreed to lose."""
         with store.changing(ds_id):
             row = self._row(tenant_id, ds_id)
@@ -389,7 +389,8 @@ class DatasourceService:
             cfg, adapter = row["config"] or {}, self.queries.get_connection("files", store.connection(ds_id))
             sources, edited = cfg.get("sources") or [], cfg.get("edited") or []
             there, loaded = {t.name.lower() for t in adapter.introspect()}, {s["table"] for s in sources}
-            touched = {*remove, *(i["table"] for i in items)}
+            items = _marked(items)
+            touched = {*remove, *(i["table"] for i in items if not i["add"])}
             _agreed(sorted(t for t in touched if t in edited or (t in there and t not in loaded)), lose)
             store.load(ds_id, items, remove, keep={**{k: row[k] for k in _KEPT}, "config": {**cfg, "ownMarks": True}})
             try:
@@ -398,7 +399,9 @@ class DatasourceService:
                 tables = [t.id for t in live if t.id in new or t.id in (row["tables"] or [])]
                 text, enrich_error = self._semantic(tenant_id, adapter, live, tables, enrich, row["name"], row["settings"], row["semantic_yaml"])
                 config = {**cfg, **self._stored_config(adapter, [*(s for s in sources if s["table"] not in touched), *items]),
-                          "edited": [t for t in edited if t not in touched], "since": [], "undo": True}
+                          # a table that no file made, and that now has rows of a file, is still more than its file says
+                          "edited": sorted({*(t for t in edited if t not in touched), *(i["table"] for i in items if i["add"] and i["table"] in there - loaded - touched)}),
+                          "since": [], "undo": True}
                 patch = {"tables": tables, "config": config, "semantic_yaml": text, **self._state(text, adapter, live)}
                 saved = self.repo.update(tenant_id, ds_id, patch, synced=True)
             except Exception:
@@ -457,9 +460,10 @@ class DatasourceService:
             if column:
                 continue
             tables = [f"main.{new}" if t.lower() == f"main.{table}".lower() else t for t in tables]
-            source = next((s for s in cfg["sources"] if s["table"] == table.lower()), None)
-            if source and store.may_be_table(new) and not any(s["table"] == new for s in cfg["sources"]):
-                source["table"] = new  # its file belongs to the new name now
+            named = [s for s in cfg["sources"] if s["table"] == table.lower()]
+            if named and store.may_be_table(new) and not any(s["table"] == new for s in cfg["sources"]):
+                for source in named:
+                    source["table"] = new  # its files belong to the new name now
                 cfg["edited"] = sorted({new, *cfg["edited"]} - {table.lower()})
             if cfg.get("undo"):
                 cfg["since"] = sorted({*cfg["since"], new.lower()})
@@ -595,7 +599,8 @@ class DatasourceService:
             if missing:
                 raise ConnectorError("FILES_MOVED", f"Not where it was: {', '.join(missing)}.",
                                      "Add the file again to replace its table. The rows already loaded are still here.")
-            return self.update_files(tenant_id, ds_id, items, [], lose=lose)
+            first = {i["table"]: n for n, i in reversed(list(enumerate(items)))}  # it makes the table anew, the others add to it
+            return self.update_files(tenant_id, ds_id, [{**i, "mode": "" if first[i["table"]] == n else "add"} for n, i in enumerate(items)], [], lose=lose)
         adapter = self.queries.get_connection(ds.connector, ds.connection)
         try:
             live = with_fields(adapter, live_schema(adapter, f"{tenant_id}:{ds_id}", fresh=True), ds.semantic_yaml)
@@ -676,6 +681,14 @@ class DatasourceService:
 
 _CHANGED = "The tables changed: "
 _KEPT = ("config", "tables", "semantic_yaml", "stats", "status", "status_message")  # what undo_load() brings back
+
+
+def _marked(items: list[dict]) -> list[dict]:
+    """add: this file fills a table together with the ones before it."""
+    made = [i["table"] for i in items if i.get("mode") != "add"]
+    if len(set(made)) < len(made):
+        raise ConnectorError("SAME_NAME", "Two of these files would make the same table.", "Give each table its own name.")
+    return [{**i, "add": i.get("mode") == "add"} for i in items]
 
 
 def _agreed(tables: list[str], lose: list[str]) -> None:
