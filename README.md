@@ -22,7 +22,7 @@ DataMyna is a free, open-source desktop app for macOS, Windows and Linux.
 
 ## What it does
 
-- **Ask.** Type a question and get an answer, a chart, a table and the SQL behind it. *Investigate* runs several queries, for questions about causes, comparisons and predictions.
+- **Ask.** Type a question and get an answer, a chart, a table and the SQL behind it. *Investigate* runs several queries, for questions about causes and comparisons. Ask for a prediction, and a statistical method on your computer works it out from your past months, with its likely range and how far off it usually was.
 - **Several sources in one question.** Ask about two or three together, such as SQL Server and an Excel file. The rows are matched on your computer.
 - **Quality.** Vote on answers, see which ones need attention, and correct them. Keep verified questions that similar questions follow, and test whether the AI still answers them right.
 - **SQL Editor.** Every database and schema your login can open, with saved queries, history, query plans and export. AI can write or fix a query; you press Run.
@@ -100,7 +100,7 @@ Build on the system you build for: macOS makes a `.dmg` and `.zip`, Windows an `
 - AI can write a wrong query. The app shows the SQL of every answer, so check it before you rely on a number.
 - A table or chart shows at most 5,000 rows, and says so when an answer was cut.
 - A question about several sources works in Quick mode, with two or three sources.
-- MongoDB can be read, not changed, and Investigate does not work with it yet. Without a database name, a data source has every database that the user may read, but one query reads collections of one database only.
+- MongoDB can be read, not changed. Questions and predictions work with it, Investigate does not yet. Without a database name, a data source has every database that the user may read, but one query reads collections of one database only.
 
 The [guide](docs/guide.html#limits) has the full list.
 

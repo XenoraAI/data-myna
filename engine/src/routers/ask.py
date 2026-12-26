@@ -48,7 +48,7 @@ def ask(ds_id: str, b: AskBody):
             yield {"type": "result", "result": cross.query(TENANT, [ds_id, *b.others], b.question, history, send_to=send_to)}
         elif b.mode == "agent":
             yield from agent.investigate_stream(TENANT, ds_id, b.question, history, send_to=send_to)
-        elif needs_forecast(b.question) and queries.get_database(TENANT, ds_id).connector != "mongodb":
+        elif needs_forecast(b.question):
             for ev in agent.investigate_stream(TENANT, ds_id, b.question, history, send_to=send_to):
                 if ev["type"] == "result":
                     escalated(ev["result"])

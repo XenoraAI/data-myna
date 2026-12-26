@@ -1377,6 +1377,51 @@ test("collections and context: fields inside fields", async () => {
   await expect(page.getByRole("button", { name: /Documents/ })).toHaveCount(0);
 });
 
+test("MongoDB: a prediction, and Investigate leads to Quick", async () => {
+  test.skip(!process.env.MONGO_WALK_URL, "set MONGO_WALK_URL, a throwaway database, to run it");
+  const reviews = (body: string) => execFileSync(python, ["-c", `import datetime, os, pymongo\nc = pymongo.MongoClient(os.environ["MONGO_WALK_URL"]).get_default_database().reviews\nc.drop()\n${body}`]);
+  // 18 months up to today, the date as text, and two documents without one that can be read.
+  reviews(`t = datetime.date.today()
+c.insert_many([{"team": "A", "held": {"on": f"{(t.year * 12 + t.month - 1 - i) // 12}-{(t.month - 1 - i) % 12 + 1:02}-0{d % 9 + 1}"}} for i in range(18) for d in range(20 + i * 7 % 5)] + [{"held": {"on": "soon"}}, {"team": "B"}])`);
+  try {
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await page.getByRole("button", { name: "MongoDB" }).click();
+    await page.getByRole("radio", { name: "Connection string" }).click();
+    await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.MONGO_WALK_URL!);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: "reviews", exact: true })).toBeChecked();
+    await finish("Reviews");
+    await page.getByRole("main").getByRole("button", { name: /New question/ }).click();
+    const dark = async (name: string) => { await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(name); await page.evaluate(() => document.documentElement.classList.remove("dark")); };
+    await page.getByRole("radio", { name: "Investigate" }).click();
+    await page.getByLabel("Your question").fill("Number of performance reviews by month");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert")).toContainText("Investigate doesn't work with MongoDB yet.");
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await shot("106-mongodb-investigate");
+    await dark("106-mongodb-investigate-dark");
+    await page.getByRole("button", { name: "Ask in Quick" }).click();
+    await expect(page.locator("canvas").first()).toBeVisible();
+    await expect(page.locator("article")).toHaveCount(1); // the same question, asked again
+    await expect(page.getByRole("radio", { name: "Quick" })).toHaveAttribute("aria-checked", "true");
+    await shot("107-mongodb-quick");
+    await page.getByLabel("Your question").fill("Predict the reviews for the next 3 months");
+    await page.keyboard.press("Enter");
+    const box = page.getByRole("region", { name: "Forecast: reviews" });
+    await expect(box.getByRole("row")).toHaveCount(5); // the month that is running, and three more
+    await expect(box).toContainText(/1 of [\d,]+ documents left out: no readable date in "held.on" \(for example _id \w+\)/);
+    await expect(page.getByText("This asks for a prediction, so it was forecast from the past months.")).toBeVisible();
+    await shot("108-mongodb-prediction");
+    await dark("108-mongodb-prediction-dark");
+    await box.getByRole("listitem").last().scrollIntoViewIfNeeded();
+    await shot("109-mongodb-figures");
+    await dark("109-mongodb-figures-dark");
+  } finally {
+    reviews("");
+  }
+});
+
 test("MongoDB without a database name", async () => {
   test.skip(!process.env.MONGO_WALK_ALL, "set MONGO_WALK_ALL, a connection string without a database, whose user reads crm.orders, shop.orders, shop.eu.orders and more than 60 collections in big, to run it");
   const dark = async (name: string) => { await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(name); await page.evaluate(() => document.documentElement.classList.remove("dark")); };

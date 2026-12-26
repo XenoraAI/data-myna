@@ -34,6 +34,9 @@ Versions follow [semver](https://semver.org).
 - Predictions: averages are not added up, percentages stay within 0 to 100, losses can be forecast too, and you can ask up to 24 months ahead.
 - Predictions: below the chart you see each month with its estimate and range, the method, the months it rests on, and how far off it usually was. A poor forecast is called poor. The CSV file has the forecast too.
 - Predictions: the chart no longer shows the month that is still running twice. If the text names a figure that was not calculated, or no forecast could be made, the answer says so.
+- MongoDB: predictions work, in Quick. The app itself looks at how a date is stored: as a date, as text or as a number. If text such as 03/04/2026 does not show whether the day or the month is first, it asks instead of guessing. Documents without a readable date are counted and named.
+- MongoDB: in a prediction, a list inside a document (the items of an order) does not count the document twice.
+- MongoDB: Investigate says that it does not work there yet, with a button that asks the same question in Quick. A query that takes too long says what to do.
 - Counts no longer look like money: "Total tenants" is 2, not $2. Only a column that is clearly an amount gets the currency, in figures, tables and charts.
 
 ## 1.2.0, not released yet

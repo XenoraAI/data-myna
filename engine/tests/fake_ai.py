@@ -50,12 +50,24 @@ def reply(prompt: str, question: str) -> str:
         return json.dumps({"clarification": "Do you mean revenue or number of orders?"})
     if "badly" in q and "That failed with" not in question:
         return json.dumps({"sql": "select nothing_here from orders", "explanation": "", "assumptions": []})
+    if "MongoDB aggregation pipelines" in prompt:
+        by_month = {"collection": "reviews", "pipeline": [{"$group": {"_id": {"$substrCP": ["$held.on", 0, 7]}, "reviews": {"$sum": 1}}},
+                                                         {"$sort": {"_id": 1}}, {"$project": {"_id": 0, "month": "$_id", "reviews": 1}}]}
+        return json.dumps({"sql": by_month, "explanation": "Counts the reviews of each month.", "assumptions": [], "chart": "line"})
     sql = "select order_amount, discount_amount from orders" if "every order" in q else TOP_CUSTOMERS if "customer" in q else BY_CATEGORY if "categor" in q else BY_MONTH
     return json.dumps({"sql": sql, "explanation": "Adds up order value, without cancelled orders.",
                        "assumptions": ["Cancelled orders are left out"], "chart": None})
 
 
-def tool(turn: int, question: str) -> tuple[str, dict]:
+REVIEWS = {"collection": "reviews", "pipeline": [{"$group": {"_id": "@month", "reviews": {"$sum": 1}}}]}
+
+
+def tool(turn: int, question: str, mongo: bool = False) -> tuple[str, dict]:
+    if mongo:
+        sql = json.dumps(REVIEWS)
+        script = [("forecast", {"sql": sql, "horizon": 4, "measure": "reviews", "kind": "total", "date_field": "held.on"}),
+                  ("final_answer", {"answer": "The number of reviews should stay about the same.\nNext: By team?", "sql": sql, "assumptions": [], "chart": "line"})]
+        return script[min(turn, 1)]
     if "predict" in question.lower() or "forecast" in question.lower():
         script = [("forecast", {"sql": BY_MONTH.replace("month", "period"), "horizon": 3, "measure": "revenue"}),
                   ("final_answer", {"answer": "Revenue should keep growing over the next 3 months.\n- The range widens each month.\nNext: By category?",
@@ -113,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
         content = [{"type": "thinking", "thinking": "", "signature": "sig"}]
         if b.get("tools"):
             asked = [text(m) for m in b["messages"] if m["role"] == "user" and text(m)]
-            name, args = tool(sum(m["role"] == "assistant" and any(x["type"] == "tool_use" for x in m["content"]) for m in b["messages"]), asked[-1])
+            name, args = tool(sum(m["role"] == "assistant" and any(x["type"] == "tool_use" for x in m["content"]) for m in b["messages"]), asked[-1], not any(t["name"] == "find_values" for t in b["tools"]))
             content.append({"type": "tool_use", "id": f"toolu_{len(b['messages'])}", "name": name, "input": args})
         else:
             content.append({"type": "text", "text": reply(b.get("system", "") + text(b["messages"][-1]), text(b["messages"][-1]))})
@@ -124,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
         msgs = b["messages"]
         message: dict = {"role": "assistant", "content": None}
         if b.get("tools"):
-            name, args = tool(sum(bool(m.get("tool_calls")) for m in msgs), [m for m in msgs if m["role"] == "user"][-1]["content"])
+            name, args = tool(sum(bool(m.get("tool_calls")) for m in msgs), [m for m in msgs if m["role"] == "user"][-1]["content"], not any(t["function"]["name"] == "find_values" for t in b["tools"]))
             message["tool_calls"] = [{"id": f"call_{len(msgs)}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]
         else:
             system = "".join(m["content"] for m in msgs if m["role"] == "system")

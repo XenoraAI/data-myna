@@ -19,13 +19,13 @@ from common.logger import get_logger
 from domain.errors import ConnectionFailed, ConnectorError
 from domain.models import DataSource, SemanticContext
 from domain.ports import DatabaseAdapter
+from forecast import mongo_month
 from llm.client import LlmClient, llm_config_id, provider_error
-from llm.prompts import AGENT_SYSTEM, CUT, PERIOD_HINT, date_ranges
+from llm.prompts import AGENT_MONGO, AGENT_SQL, AGENT_SYSTEM, CUT, PERIOD_HINT, date_ranges
 from llm.sql_generator import split_follow_ups
-from security import sql_guard
 from security.personal import level
 from semantic import catalog
-from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, checked, choose_model, run_capped, told, usable
+from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, checked, choose_model, guarded, run_capped, told, usable
 
 logger = get_logger(__name__)
 
@@ -66,6 +66,38 @@ TOOLS = [
     _fn("ask_user", "Stop and ask the user a clarifying question, only when the data cannot settle the ambiguity.",
         {"question": _S}, ["question"]),
 ]
+
+_QUERY = {**_S, "description": 'The query as JSON text: {"collection": "...", "pipeline": [...]}'}
+
+
+def _for_mongo(tool: dict) -> dict:
+    f = tool["function"]
+    p = f["parameters"]
+    more = {} if f["name"] != "forecast" else {
+        "date_field": {**_S, "description": 'The date to group by, as a path at the place of "@month" in the pipeline, for example "placed_at" or "order.date"'},
+        "date_collection": {**_S, "description": "Only when $lookup brought the date in: the collection that it is stored in"},
+        "date_stored_as": {**_S, "description": "Only with date_collection: the path of the date there"},
+        "day_first": {"type": "boolean", "description": "For dates such as 03/04/2026. Only when the user, the instructions or a description says which part is the day"},
+        "timezone": {**_S, "description": "Only when the instructions name one, for example Asia/Kolkata. Otherwise UTC"},
+        "counts_list_entries": {"type": "boolean", "description": "true only when the entries of a list are what is counted, not the documents"}}
+    text = (f["description"].replace("one read-only SELECT", "one read-only aggregation")
+            .replace("the month as a 'YYYY-MM' string AS period and one numeric measure", "the month (\"@month\") and one numeric measure"))
+    return {"type": "function", "function": {**f, "description": text, "parameters": {
+        **p, "properties": {**p["properties"], **({"sql": _QUERY} if "sql" in p["properties"] else {}), **more}}}}
+
+
+MONGO_TOOLS = [_for_mongo(t) for t in TOOLS if t["function"]["name"] != "find_values"]
+
+
+def _key(query, dialect: str) -> str:
+    """The same query, however the model writes its JSON."""
+    if dialect:
+        return query.strip()
+    try:
+        return json.dumps(json.loads(query) if isinstance(query, str) else query, sort_keys=True)
+    except ValueError:
+        return str(query)
+
 
 # Prediction questions need the forecast tool, which only Investigate has. "pred\w*" also catches typos.
 # Strong: clearly about a future period. Weak: "predicted"/"projected" also name stored or past figures,
@@ -157,13 +189,12 @@ class AgentService:
 
     # ── the loop ──────────────────────────────────────────────────────────
 
-    def _open(self, tenant_id: str, ds: DataSource) -> tuple[DatabaseAdapter, SemanticContext]:
+    def _open(self, tenant_id: str, ds: DataSource, question: str) -> tuple[DatabaseAdapter, SemanticContext]:
         if ds.status in ("Paused", "Draft"):
             raise ConnectorError("NOT_READY", f"This data source is {ds.status.lower()}.")
         adapter = self.queries.get_connection(ds.connector, ds.connection)
-        if not adapter.sqlglot_dialect:  # the tools (run_sql, find_values, forecast) are SQL
-            raise ConnectorError("UNSUPPORTED", f"Investigate and Predict over {adapter.dialect_name} are coming next. "
-                                                "Ask in Quick mode.")
+        if not adapter.sqlglot_dialect and not needs_forecast(question):
+            raise ConnectorError("UNSUPPORTED", f"Investigate doesn't work with {adapter.dialect_name} yet.", "Quick answers questions and makes predictions.")
         if not ds.semantic_yaml:
             raise ConnectorError("NO_TABLES", NO_TABLES, WHERE)
         return adapter, self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds.id}")
@@ -181,14 +212,16 @@ class AgentService:
     def _investigate(self, tenant_id: str, ds: DataSource, question: str, history: list[dict] | None, user: str | None,
                      send_to: dict | None):
         ds_id = ds.id
-        adapter, ctx = self._open(tenant_id, ds)
+        adapter, ctx = self._open(tenant_id, ds, question)
+        dialect = adapter.sqlglot_dialect
         guard = ds.settings.get("guardrails") or {}
         max_rows = min(int(guard.get("maxRows") or config.SQL_MAX_ROWS), config.SQL_MAX_ROWS)
         timeout_ms = min(int(guard.get("timeoutSec") or 60) * 1000, config.SQL_TIMEOUT_MS)
         t0 = time.perf_counter()
         messages = [{"role": "system", "content": AGENT_SYSTEM.format(
             dialect=adapter.dialect_name, today=datetime.date.today().isoformat(),
-            periods=date_ranges(datetime.date.today()), period_hint=PERIOD_HINT.get(adapter.dialect_name, "the month as 'YYYY-MM'"),
+            periods=date_ranges(datetime.date.today()),
+            **(AGENT_MONGO if not dialect else {**AGENT_SQL, "month_rule": AGENT_SQL["month_rule"].format(period_hint=PERIOD_HINT.get(adapter.dialect_name, "the month as 'YYYY-MM'"))}),
             this_month=f"{datetime.date.today():%Y-%m}", instructions=ds.instructions, glossary=ctx.glossary_text or "(none)",
             schema=ctx.schema_text)}]
         for v in catalog.relevant_verified(ctx.catalog, question):
@@ -207,11 +240,14 @@ class AgentService:
         final = None
         last_ok: list[str] = []  # SQL of successful queries, newest last (fallback answer at the step limit)
 
-        def run_sql(sql: str) -> dict:
-            safe = sql_guard.validate(sql, ctx.allowed, ctx.default_schema, max_rows, adapter.sqlglot_dialect)
+        def run_sql(sql, key: str | None = None) -> dict:
+            """key: what the model wrote, when that is not quite what runs."""
+            if not dialect and f'"{mongo_month.TOKEN}"' in _key(sql, dialect):
+                raise ValueError(f'"{mongo_month.TOKEN}" works only in forecast.')
+            safe = guarded(sql, ctx.allowed, ctx.default_schema, dialect, max_rows)
             query = checked(ctx, adapter, safe)
             res = query.cover(run_capped(adapter, query.run, max_rows, timeout_ms))
-            ran[sql.strip()] = ran[safe] = {"sql": safe, **res}
+            ran[key or _key(sql, dialect)] = ran[safe] = {"sql": safe, **res}
             notes[safe] = query.said(res)
             last_ok.append(safe)
             return {"columns": res["columns"], "rows": _clip(res["rows"][:AGENT_TOOL_ROWS]),
@@ -219,8 +255,14 @@ class AgentService:
                     **({"note": CUT.format(n=max_rows)} if res["truncated"] else
                        {"note": f"only the first {AGENT_TOOL_ROWS} rows shown"} if res["rowCount"] > AGENT_TOOL_ROWS else {})}
 
+        def look(query: dict) -> list[dict]:
+            """A query of our own, checked like one of the AI."""
+            checked_query = checked(ctx, adapter, guarded(query, ctx.allowed, ctx.default_schema, dialect))
+            res = checked_query.cover(run_capped(adapter, checked_query.run, 100, timeout_ms))
+            return [dict(zip(res["columns"], r)) for r in res["rows"]]
+
         for _turn in range(AGENT_MAX_STEPS + 4):  # +4: room for the nudges below
-            assistant, calls = self.llm.chat_tools(tenant_id, messages, TOOLS, llm_config_id=llm_config_id(ds.settings))
+            assistant, calls = self.llm.chat_tools(tenant_id, messages, TOOLS if dialect else MONGO_TOOLS, llm_config_id=llm_config_id(ds.settings))
             messages.append(assistant)
             if not calls:
                 messages.append({"role": "user", "content": "Use a tool. To finish, call final_answer (or ask_user)."})
@@ -239,12 +281,19 @@ class AgentService:
                         step["summary"] = "; ".join(f"{h['column']}: {', '.join(h['values'])}" for h in out) or "no matches"
                     elif name == "run_sql":
                         out = run_sql(args["sql"])
-                        step.update(sql=ran[args["sql"].strip()]["sql"], row_count=out["row_count"],
+                        step.update(sql=ran[_key(args["sql"], dialect)]["sql"], row_count=out["row_count"],
                                     summary=args.get("purpose", ""))
                     elif name == "forecast":
                         from forecast.forecaster import ForecastError, forecast  # loads pandas: only when a question needs it
-                        run_sql(args["sql"])
-                        full = ran[args["sql"].strip()]
+                        said: list[str] = []
+                        if dialect:
+                            run_sql(args["sql"])
+                        else:
+                            query, said = mongo_month.prepare(args, look)
+                            run_sql(query, _key(args["sql"], dialect))
+                        full = ran[_key(args["sql"], dialect)]
+                        if not dialect:
+                            _month_first(full)
                         if full["truncated"]:
                             raise ForecastError(CUT.format(n=max_rows))
                         if len(full["columns"]) != 2:
@@ -254,6 +303,7 @@ class AgentService:
                             kind = "average"  # 12 monthly averages are no yearly average, and a month without rows has none
                         fc = forecast([r[0] for r in full["rows"]], [_num(r[1]) for r in full["rows"]],
                                       int(args["horizon"]), _last_complete_month(), kind)
+                        fc["notes"] += said
                         if (now := f"{datetime.date.today():%Y-%m}") in [p["period"] for p in fc["forecast"]] and not any(now in n for n in fc["notes"]):
                             fc["notes"].append(f"{now} is the month that is still running")
                         made = {"measure": args["measure"], "column": full["columns"][1], "sql": full["sql"], "kind": kind, **fc}
@@ -269,10 +319,12 @@ class AgentService:
                         final = {"status": "clarification_needed", "clarification": args["question"]}
                         out = "ok"
                     elif name == "final_answer":
-                        hit = ran.get(args["sql"].strip())
+                        hit = ran.get(_key(args["sql"], dialect))
+                        if hit is None and forecasts and mongo_month.TOKEN in str(args["sql"]):
+                            hit = ran[forecasts[-1]["sql"]]  # the same query, not written quite the same
                         if hit is None:  # agent rewrote the SQL at the end: run it so the rows match
                             run_sql(args["sql"])
-                            hit = ran[args["sql"].strip()]
+                            hit = ran[_key(args["sql"], dialect)]
                             if hit["truncated"]:  # the answer was written without knowing this
                                 raise ValueError(CUT.format(n=max_rows) + " Then call final_answer again.")
                         answer, ups = split_follow_ups(args["answer"])
@@ -397,6 +449,15 @@ def _num(v):
         return float(v)
     except (TypeError, ValueError):
         return v
+
+
+def _month_first(res: dict) -> None:
+    """MongoDB: the month as the first column, called period, and without the documents that have no date."""
+    at = next((i for i in range(len(res["columns"])) if any(re.fullmatch(r"\d{4}-\d{2}", str(r[i])) for r in res["rows"])), None)
+    if len(res["columns"]) == 2 and at is not None:
+        res["columns"] = ["period", res["columns"][1 - at]]
+        res["rows"] = sorted([r[at], r[1 - at]] for r in res["rows"] if r[at] is not None)
+        res["rowCount"] = len(res["rows"])
 
 
 def _last_complete_month() -> str:

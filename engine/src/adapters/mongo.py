@@ -9,7 +9,7 @@ from urllib.parse import quote_plus, unquote
 
 from bson import Decimal128, ObjectId, json_util
 from pymongo import MongoClient
-from pymongo.errors import ConfigurationError, OperationFailure, PyMongoError, ServerSelectionTimeoutError
+from pymongo.errors import ConfigurationError, ExecutionTimeout, OperationFailure, PyMongoError, ServerSelectionTimeoutError
 
 from urllib.parse import urlparse
 
@@ -498,7 +498,12 @@ class MongoAdapter(DatabaseAdapter):
         # Ending the session ends its query on the server, and everybody may end their own. Closing the client does not.
         with self._client() as client, client.start_session() as own, \
                 cancel.stoppable(lambda: client.admin.command("killSessions", [own.session_id])):
-            docs = list(client[spec.get("database") or self._db_name(client)][coll].aggregate(pipeline, session=own, maxTimeMS=timeout_ms or 30000))
+            limit_ms = timeout_ms or 30000
+            try:
+                docs = list(client[spec.get("database") or self._db_name(client)][coll].aggregate(pipeline, session=own, maxTimeMS=limit_ms))
+            except ExecutionTimeout:
+                raise ConnectorError("TOO_SLOW", f"MongoDB stopped the query after {limit_ms / 1000:g} seconds: {coll} is too large to read in full. "
+                                     "Filter on an index, for example on a shorter period.", "Ask about a shorter period, or add an index on the date.")
         columns: list[str] = []
         for d in docs[:max_rows]:
             for k in d:

@@ -100,10 +100,10 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
     else lastAnswer.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [messages.length, waiting]);
 
-  function send(question: string, from?: number, choice = sendTo) {
+  function send(question: string, from?: number, choice = sendTo, inSteps = agent) {
     if (!source || gone || busy || !question.trim()) return;
     const id = chat ?? uid();
-    void askIn(id, source.id, question.trim(), agent && !others.length, from, others, choice);
+    void askIn(id, source.id, question.trim(), inSteps && !others.length, from, others, choice);
     setText("");
     setEditing(undefined);
     setTarget(undefined);
@@ -158,9 +158,11 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
       );
     }
     if ("error" in m) {
+      const quick = m.code === "UNSUPPORTED" && source?.connector === "mongodb"; // Investigate: trying again cannot help
       return (
         <ErrorNote error={{ message: m.error, hint: m.hint }}>
-          {!gone && !busy && <Button small icon={RotateCcw} onClick={() => send(q, i - 1)}>Try again</Button>}
+          {!gone && !busy && (quick ? <Button small variant="primary" onClick={() => { setAgent(false); send(q, i - 1, sendTo, false); }}>Ask in Quick</Button>
+            : <Button small icon={RotateCcw} onClick={() => send(q, i - 1)}>Try again</Button>)}
         </ErrorNote>
       );
     }
