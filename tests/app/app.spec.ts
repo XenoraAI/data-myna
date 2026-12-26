@@ -1249,6 +1249,7 @@ test("tables and what they mean, in one place", async () => {
   await page.getByLabel("How it is calculated, in SQL").last().fill("sum(order_amount - discount_amount)");
   await page.getByRole("button", { name: "Add a rule" }).click();
   await page.keyboard.type("Weeks start on Monday");
+  const rules = page.getByRole("textbox", { name: /^Rule \d+$/ }), mine = await rules.count(); // others may have added some before
   await both("69-business-terms");
 
   // The same as text, with what was not saved, and back.
@@ -1258,7 +1259,7 @@ test("tables and what they mean, in one place", async () => {
   await both("70-as-text");
   await code.click();
   await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.type("\n- broken");
+  await page.keyboard.type("\n@broken"); // never YAML, also after a list
   await page.getByRole("radio", { name: "Tables" }).click();
   await expect(page.getByRole("alert")).toContainText("YAML does not parse");
   await expect(code).toBeVisible();
@@ -1274,13 +1275,13 @@ test("tables and what they mean, in one place", async () => {
 
   // A hint that came meanwhile is not overwritten.
   await page.getByRole("radio", { name: /^Business terms/ }).click();
-  await page.getByRole("textbox", { name: "Rule 1" }).fill("Weeks start on Sunday");
+  await page.getByRole("textbox", { name: `Rule ${mine}` }).fill("Weeks start on Sunday");
   await page.evaluate(async () => { const { url, token } = await window.desktop.engine() as { url: string; token: string }; const h = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
     const all = await (await fetch(`${url}/datasources`, { headers: h })).json(); await fetch(`${url}/datasources/${all.find((s: { name: string }) => s.name === "Sample shop").id}/hints`, { method: "POST", headers: h, body: JSON.stringify({ text: "From elsewhere" }) }); });
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("alert")).toContainText("changed somewhere else");
   await page.getByRole("button", { name: "Load the newer one" }).click();
-  await expect(page.getByRole("textbox", { name: "Rule 2" })).toHaveValue("From elsewhere");
+  await expect(page.getByRole("textbox", { name: `Rule ${mine + 1}` })).toHaveValue("From elsewhere");
 
   // The smallest window.
   const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
@@ -2184,7 +2185,11 @@ test("another database for the same source: choose its tables, refresh them, and
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
     await expect(page.getByRole("button", { name: /Moving/ })).toHaveCount(0);
+    // A new query does not start on the source that is gone.
     await nav("SQL Editor");
+    await expect(page.getByText("The data source of this tab was removed.")).toBeVisible();
+    await page.getByRole("button", { name: "New query" }).click();
+    await expect(page.getByText("The data source of this tab was removed.")).toHaveCount(0);
   } finally { onServer(...drop); }
 });
 
@@ -2192,6 +2197,9 @@ test("changes: confirmed one by one, refused while Read-only is on, and rows edi
   test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
   const results = page.getByLabel("Results", { exact: true });
   const dialog = page.getByRole("dialog");
+  await nav("Data sources");
+  await page.getByRole("main").getByRole("button", { name: /^Test database/ }).click();
+  await page.getByRole("menuitem", { name: "SQL Editor" }).click();
   await write("drop table if exists dm_walk");
   await page.keyboard.press("ControlOrMeta+Enter"); // no switch first: it asks
   await dialog.getByRole("button", { name: "Cancel" }).click();

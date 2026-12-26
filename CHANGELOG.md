@@ -57,6 +57,7 @@ Versions follow [semver](https://semver.org).
 - Fields no longer says that a password is saved when only a connection string is.
 - A table that changed before you save the connection, or before you come back to an earlier database, is noticed as with Refresh: new columns are used, and what names a column that is gone is kept and shown under "Needs attention". Before, new columns could stay unknown, and a verified question could disappear without a word.
 - Adding files: the page says how to choose several at once, and says so when a file is already in the list. Before, choosing it again did nothing and gave no reason. A double click on "Choose files" no longer asks for a second file window.
+- In the SQL Editor, a new query no longer starts on a data source that was deleted.
 
 ## 1.2.0, not released yet
 

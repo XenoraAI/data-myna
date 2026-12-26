@@ -377,7 +377,7 @@ export function EditorScreen({ shown }: { shown: boolean }) {
               </div>
             ))}
           </div>
-          <IconButton label="New query" icon={Plus} onClick={() => addTab(tab.source, "", place)} />
+          <IconButton label="New query" icon={Plus} onClick={() => (source ? addTab(tab.source, "", place) : addTab(picked ?? tab.source))} />
           <Button small icon={MessageSquare} className="ml-auto" onClick={goToChat}>{from ? "Back to chat" : "Ask in chat"}</Button>
         </Header>
 
