@@ -90,7 +90,7 @@ export function App() {
           {now.name === "ask" && (welcome ? <Welcome /> : <AskScreen key={now.chat ?? "new"} chat={now.chat} at={now.at} />)}
           {/* Stays loaded: unsaved text, results and running queries survive a look at another screen. */}
           <div className={cx("h-full", now.name !== "editor" && "hidden")}><EditorScreen shown={now.name === "editor"} /></div>
-          {now.name === "sources" && <SourcesScreen key={`${now.id}${now.add}`} id={now.id} add={now.add} part={now.part} adding={now.adding} />}
+          {now.name === "sources" && <SourcesScreen key={`${now.id}${now.add}${now.missing}`} id={now.id} add={now.add} part={now.part} adding={now.adding} />}
           {now.name === "quality" && <QualityScreen tab={now.tab ?? "attention"} />}
           {now.name === "settings" && <SettingsScreen tab={now.tab ?? "ai"} />}
         </div>

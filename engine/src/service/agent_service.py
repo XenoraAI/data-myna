@@ -25,7 +25,7 @@ from llm.prompts import AGENT_MONGO, AGENT_SQL, AGENT_SYSTEM, CUT, PERIOD_HINT, 
 from llm.sql_generator import split_follow_ups
 from security.personal import level
 from semantic import catalog
-from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, checked, choose_model, guarded, run_capped, told, usable
+from service.sql_query_service import NO_TABLES, WHERE, SqlQueryService, checked, choose_model, guarded, run_capped, told, usable, used_schemas
 
 logger = get_logger(__name__)
 
@@ -189,7 +189,7 @@ class AgentService:
 
     # ── the loop ──────────────────────────────────────────────────────────
 
-    def _open(self, tenant_id: str, ds: DataSource, question: str) -> tuple[DatabaseAdapter, SemanticContext]:
+    def _open(self, tenant_id: str, ds: DataSource, question: str, schemas: list[str] | None = None) -> tuple[DatabaseAdapter, SemanticContext]:
         if ds.status in ("Paused", "Draft"):
             raise ConnectorError("NOT_READY", f"This data source is {ds.status.lower()}.")
         adapter = self.queries.get_connection(ds.connector, ds.connection)
@@ -197,22 +197,22 @@ class AgentService:
             raise ConnectorError("UNSUPPORTED", f"Investigate doesn't work with {adapter.dialect_name} yet.", "Quick answers questions and makes predictions.")
         if not ds.semantic_yaml:
             raise ConnectorError("NO_TABLES", NO_TABLES, WHERE)
-        return adapter, self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds.id}")
+        return adapter, self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds.id}", schemas)
 
     def investigate_stream(self, tenant_id: str, ds_id: str, question: str, history: list[dict] | None = None,
-                           user: str | None = None, send_to: dict | None = None):
+                           user: str | None = None, send_to: dict | None = None, schemas: list[str] | None = None):
         """Yields {"type": "step", "step": {...}} after each tool call, then {"type": "result", "result": {...}}."""
         ds = self.queries.get_database(tenant_id, ds_id)
         if ask := choose_model(ds, question, send_to):
             yield {"type": "result", "result": ask}
             return
         with self.queries.watch(ds):
-            yield from self._investigate(tenant_id, ds, question, history, user, send_to)
+            yield from self._investigate(tenant_id, ds, question, history, user, send_to, schemas)
 
     def _investigate(self, tenant_id: str, ds: DataSource, question: str, history: list[dict] | None, user: str | None,
-                     send_to: dict | None):
+                     send_to: dict | None, schemas: list[str] | None = None):
         ds_id = ds.id
-        adapter, ctx = self._open(tenant_id, ds, question)
+        adapter, ctx = self._open(tenant_id, ds, question, schemas)
         dialect = adapter.sqlglot_dialect
         guard = ds.settings.get("guardrails") or {}
         max_rows = min(int(guard.get("maxRows") or config.SQL_MAX_ROWS), config.SQL_MAX_ROWS)
@@ -379,7 +379,7 @@ class AgentService:
                 logger.warning("fallback summary failed: %s", e)
         elif not result["steps"]:  # the model never used a tool (a small local model, say): quick mode
             logger.warning("investigate: no tool calls for %s; answering in quick mode", ds_id)
-            quick = self.queries.query(tenant_id, ds_id, question, history, user=user, send_to=send_to)
+            quick = self.queries.query(tenant_id, ds_id, question, history, user=user, send_to=send_to, schemas=schemas)
             quick["escalated"] = {"reason": "This AI model cannot use tools, so this was answered in quick mode."}
             if needs_forecast(question):
                 quick["warnings"] = ["No forecast was calculated: this AI model cannot use tools. Choose another model for predictions."]
@@ -387,6 +387,8 @@ class AgentService:
             return
         else:
             result["error"] = f"No answer within {AGENT_MAX_STEPS} steps"
+        if last_ok:
+            result.update(used_schemas(ctx, adapter, last_ok))
         if forecasts and result["status"] == "ok":
             result["forecasts"] = forecasts
         result["attempts"] = [{"attempt": 1}]  # failed queries live in steps
@@ -402,7 +404,7 @@ class AgentService:
     def _find_values(self, tenant_id: str, ds_id: str, ds: DataSource, adapter: DatabaseAdapter,
                      ctx: SemanticContext, text: str, limit: int = 5) -> list[dict]:
         """Fuzzy match against the most frequent values of the text columns in the semantic layer."""
-        key, yaml_hash = (tenant_id, ds_id), hash((ds.semantic_yaml, repr(ds.connection)))
+        key, yaml_hash = (tenant_id, ds_id), hash((ds.semantic_yaml, repr(ds.connection), *sorted(ctx.allowed)))
         hit = self._values.get(key)
         if not hit or hit[0] < time.time() or hit[1] != yaml_hash:
             hit = self._values[key] = (time.time() + VALUES_TTL, yaml_hash, self._value_index(adapter, ctx))

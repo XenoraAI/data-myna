@@ -34,6 +34,10 @@ export interface Match { left: MatchEnd; right: MatchEnd }
 export interface MatchEnd { source: string; name: string; column: string }
 interface MatchedEnd { source: string; name: string; columns: string[]; /** Different values in it. */ total: number }
 
+/** The schemas (MongoDB: databases) that a question may use. `of`: all there were when the person confirmed it. */
+export interface Scope { use: string[]; of: string[] }
+export type Scopes = Record<string, Scope>; // by data source
+
 export interface Rows {
   sql: string;
   columns: string[];
@@ -55,6 +59,7 @@ export interface Result extends Partial<Rows> {
   error?: string;
   attempts: { attempt: number; error?: string }[];
   model?: string | null; // that answered it, "provider/model"
+  used?: string[]; // the schemas its queries read, when the source has several
   steps?: Step[];
   followUps?: string[];
   escalated?: { reason: string };
@@ -65,7 +70,7 @@ export interface Result extends Partial<Rows> {
   cloud?: { provider: string; name: string; model: string } | null; // model_needed: where the question would go
   matches?: Match[]; // match_needed: the person confirms these first
   columnsOf?: Record<string, string[]>; // match_needed: what they can choose from, by source
-  sources?: { id: string; name: string; table: string; sql: string; rowCount: number; elapsedMs: number; cut: boolean }[];
+  sources?: { id: string; name: string; table: string; sql: string; rowCount: number; elapsedMs: number; cut: boolean; used?: string[] }[];
   matched?: { left: MatchedEnd; right: MatchedEnd; found: number }[];
   warnings?: string[];
   currency?: string | null; // null: they differ
@@ -77,7 +82,7 @@ export const REASONS = { number: "Wrong number", table: "Wrong table", misunders
 export interface Vote { value: 1 | -1; reason?: keyof typeof REASONS; note?: string; /** Its query, or a corrected one, was saved as a verified question. */ saved?: boolean }
 
 export type Message =
-  | { id: string; role: "user"; text: string; /** More data sources that the chat is about. */ others?: string[]; sendTo?: SendTo }
+  | { id: string; role: "user"; text: string; /** More data sources that the chat is about. */ others?: string[]; sendTo?: SendTo; schemas?: Scopes }
   | { id: string; role: "assistant"; result: Result; vote?: Vote }
   | { id: string; role: "assistant"; error: string; hint?: string | null; code?: string }
   | { id: string; role: "assistant"; pending: true; agent: boolean; steps: Step[] };

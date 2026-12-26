@@ -85,9 +85,15 @@ async def list_conversations(q: str = ""):
     return await run(_list, q.strip())
 
 
+def _get(cid: str) -> dict:
+    chat = _out(db.row(f"select {COLS}, messages from conversations where id = ?", cid))
+    queries.fill_used(TENANT, chat["source"], chat["messages"])
+    return chat
+
+
 @router.get("/{cid}")
 async def get_conversation(cid: str):
-    return await run(lambda: _out(db.row(f"select {COLS}, messages from conversations where id = ?", cid)))
+    return await run(_get, cid)
 
 
 @router.put("/{cid}")

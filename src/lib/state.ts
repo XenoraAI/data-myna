@@ -4,7 +4,7 @@ import { createSavedStore, createStore } from "./store";
 export type View =
   | { name: "ask"; chat: string | null; /** The answer to show. */ at?: string }
   | { name: "editor" }
-  | { name: "sources"; id?: string; add?: boolean; /** What to open in it. */ part?: "tables"; /** The steps of a source that is being added, after the first one. */ adding?: boolean }
+  | { name: "sources"; id?: string; add?: boolean; /** What to open in it. */ part?: "tables"; /** Only what is not described yet. */ missing?: boolean; /** The steps of a source that is being added, after the first one. */ adding?: boolean }
   | { name: "quality"; tab?: "attention" | "verified" }
   | { name: "settings"; tab?: "ai" | "general" };
 

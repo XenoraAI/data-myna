@@ -33,7 +33,7 @@ from security.statements import Change
 from service import schema_cache
 from service.datasource_service import DatasourceService
 from service.schema_cache import live_schema
-from service.sql_query_service import SqlQueryService, with_fields
+from service.sql_query_service import SqlQueryService, schemas_read, with_fields
 
 MAX_STATEMENTS = 1000
 CONFIRM_SECONDS = 300
@@ -468,14 +468,21 @@ class EditorService:
 
     # ── AI help ───────────────────────────────────────────────────────────
 
-    def assist(self, tenant_id: str, ds_id: str, action: str, sql: str, prompt: str, error: str) -> dict:
-        """{sql, text}: a query for the editor, or an explanation."""
+    def assist(self, tenant_id: str, ds_id: str, action: str, sql: str, prompt: str, error: str, schemas: list[str] | None = None) -> dict:
+        """{sql, text}: a query for the editor, or an explanation. An explanation sends only the query. For a fix, the
+        schemas that the query names count as chosen."""
         ds, adapter = self._open(tenant_id, ds_id)
         model = own_model(ds.name, ds.settings)
         if action == "explain":
             return {"sql": None, "text": self.llm.complete(tenant_id, [{"role": "user", "content": EXPLAIN_SQL.format(
                 dialect=adapter.dialect_name, sql=sql)}], max_tokens=1200, llm_config_id=model).strip()}
-        ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
+        if action == "fix":
+            there = {t.partition(".")[0] for t in ds.tables}
+            try:
+                schemas = sorted({*(schemas or []), *(there & set(schemas_read(adapter, [sql])))})
+            except Exception:  # it does not parse: the person says which
+                pass
+        ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}", schemas)
         ask = (FIX_SQL.format(sql=sql, error=without_values(error, sql, ctx.personal.names())) if action == "fix"
                else EDIT_SQL.format(sql=sql, prompt=prompt) if sql.strip() else prompt)
         try:

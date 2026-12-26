@@ -57,6 +57,10 @@ def _key_for_id(table_id: str, default_schema: str) -> str:
     return name if schema == default_schema else table_id
 
 
+def schema_of(key: str, default_schema: str) -> str:
+    return key.partition(".")[0] if "." in key else default_schema
+
+
 def draft(tables: list[Table], selected: list[str], default_schema: str, database: str,
           values_for=None, with_: list[str] = ()) -> dict:
     """First draft from the live schema: comments become descriptions, foreign keys become joins,
@@ -170,6 +174,26 @@ def carry(old: dict, fresh: dict) -> dict:
     kept["rules"] = [r for r in kept.get("rules") or [] if not _names(r, named)]
     kept["metrics"] = {k: m for k, m in (kept.get("metrics") or {}).items() if holds(m)}
     return {**fresh, **{k: v for k, v in kept.items() if v}, "tables": tables}
+
+
+def within(cat: dict, keys: set[str]) -> dict:
+    """The catalog with only these tables, and with the joins, measures and rules that do without the others. A rule goes
+    only when it names a left-out table and nothing that stays."""
+    tables = {k: {**(s or {}), "columns": {c: cs or {} for c, cs in ((s or {}).get("columns") or {}).items()}} for k, s in cat["tables"].items() if k in keys}
+    out = carry(cat, {**({"database": cat["database"]} if "database" in cat else {}), "tables": tables})
+    stays = {*tables, *(c for s in tables.values() for c in s["columns"])}
+    rules = [r for r in cat.get("rules") or [] if r in (out.get("rules") or []) or _names(r, stays)]
+    return {**{k: v for k, v in out.items() if k != "rules"}, **({"rules": rules} if rules else {})}
+
+
+def facts(cat: dict, default_schema: str) -> dict:
+    """How well the tables are described and linked, by schema. For the note where a person chooses schemas."""
+    at = lambda key: schema_of(key, default_schema)  # noqa: E731
+    needs = undescribed(cat)
+    links = {tuple(sorted((at(k), at(to)))) for k, s in cat["tables"].items() for cs in ((s or {}).get("columns") or {}).values()
+             if cs and cs.get("joins") and (to := str(cs["joins"]).rpartition(".")[0]) in cat["tables"]}
+    return {"tables": [{"schema": at(k), "name": k.partition(".")[2] or k, "described": k not in needs} for k in cat["tables"]],
+            "links": sorted([a, b] for a, b in links if a != b)}
 
 
 def rehomed(cat: dict, was: str, now: str) -> dict:

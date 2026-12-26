@@ -1588,6 +1588,14 @@ test("MongoDB without a database name", async () => {
   await dark("79-mongodb-collections-dark");
   await finish("Everything");
   await shot("80-mongodb-start");
+  await page.getByRole("main").getByRole("button", { name: "New question" }).first().click();
+  const step = page.getByRole("form", { name: "Choose the databases" });
+  await step.getByRole("checkbox", { name: "All databases" }).check();
+  await expect(step.getByRole("note")).toContainText("One question reads one database, so choosing one gives clearer answers. For clean answers, describe the collections. 3 of 3 collections are not fully described. orders exists in 2 databases: choose one, or say in your question which you mean.");
+  await shot("130-mongodb-choose");
+  await dark("130-mongodb-choose-dark");
+  await step.getByRole("button", { name: "Use these databases" }).click();
+  await expect(page.getByRole("button", { name: "Change the databases: All databases" })).toBeVisible();
   await nav("Data sources");
   await page.getByRole("button", { name: "Settings for Everything" }).click();
   await page.getByRole("tab", { name: "Collections and context" }).click();
@@ -1653,7 +1661,7 @@ test("a real PostgreSQL database", async () => {
   await nav("Data sources");
   await page.getByRole("button", { name: /^Settings for .*Test database/ }).click();
   await page.getByRole("tab", { name: "Tables and context" }).click();
-  const [count, first] = [page.getByText(/^\d+ of \d+ selected$/), page.getByRole("tabpanel").getByRole("checkbox").nth(1)];
+  const [count, first] = [page.getByText(/^\d+ of \d+ selected$/).first(), page.getByRole("treeitem", { level: 2 }).getByRole("checkbox").first()];
   const before = await count.textContent(), table = await first.getAttribute("aria-label");
   await first.click();
   await expect(count).not.toHaveText(before!);
@@ -1672,6 +1680,175 @@ test("a real PostgreSQL database", async () => {
   await page.keyboard.type("select version() as version, 12.50::numeric as price, now() as at");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByRole("columnheader", { name: "price" })).toBeVisible();
+});
+
+test("the schemas of a question: chosen, confirmed, changed, edited", async () => {
+  test.skip(!process.env.PG_TEST_URL, "set PG_TEST_URL to run it");
+  const db = "dm_walk_schemas", main = page.getByRole("main"), box = main.getByLabel("Your question"), step = main.getByRole("form", { name: "Choose the schemas" }), tick = (n: string) => step.getByRole("checkbox", { name: n, exact: true });
+  const chip = (said: string) => main.getByRole("button", { name: `Change the schemas: ${said}`, exact: true });
+  const looks = async (name: string) => { await shot(name); await page.evaluate(() => document.documentElement.classList.add("dark")); await shot(`${name}-dark`); await page.evaluate(() => document.documentElement.classList.remove("dark")); };
+  const fresh = async () => { await nav("New question"); await expect(main.getByRole("heading", { name: "What would you like to know?" })).toBeVisible(); };
+  inDatabase("", `drop database if exists ${db} with (force)`, `create database ${db}`);
+  inDatabase(db, "create schema sales; create schema hr", "create table customers (id int primary key, name text)", "create table sales.orders (id int primary key, customer_id int references customers(id), amount int)",
+    "create table sales.returns (id int primary key, customer_id int, reason text)", "create table hr.staff (id int primary key, name text)", "insert into customers values (1, 'Asha'), (2, 'Ben')", "insert into sales.orders values (1, 1, 10), (2, 1, 20), (3, 2, 5)");
+  try {
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Add data source" }).click();
+    await page.getByRole("button", { name: "PostgreSQL" }).click();
+    await page.getByRole("radio", { name: "Connection string" }).click();
+    await page.getByLabel("Connection string", { exact: true }).last().fill(process.env.PG_TEST_URL!.replace(/\/[^/]*$/, `/${db}`));
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: /^All tables/ })).toBeChecked();
+    await finish("Company");
+    await main.getByRole("button", { name: "New question" }).first().click();
+
+    // Nothing is ticked, and nothing goes to the AI: Enter leads to the choice and keeps the question.
+    await expect(step).toBeVisible();
+    for (const n of ["All schemas", "public", "sales", "hr"]) await expect(tick(n)).not.toBeChecked();
+    const before = await questionsSent();
+    await page.getByRole("button", { name: "Suggest questions with AI" }).click();
+    await expect(tick("All schemas")).toBeFocused();
+    await box.fill("Sold per customer");
+    await page.keyboard.press("Enter");
+    await expect(tick("All schemas")).toBeFocused();
+    await expect(step.getByText("Then your question is sent: Sold per customer")).toBeVisible();
+    await step.getByRole("button", { name: "Use these schemas" }).click();
+    await expect(step.getByRole("alert")).toHaveText("Tick at least one schema.");
+    await tick("All schemas").check();
+    await expect(step.getByRole("note")).toContainText("This question can use 3 schemas. For clean answers, describe the tables and link the columns that belong together. 4 of 4 tables are not fully described, and nothing links hr to the others.");
+    await looks("120-choose-schemas");
+    await tick("hr").uncheck();
+    await expect(step.getByRole("note")).toContainText("3 of 3 tables are not fully described.");
+    // The note leads to what is missing, and nothing is lost on the way.
+    await step.getByRole("button", { name: "Tables and context" }).click();
+    await expect(main.getByRole("radio", { name: "Not described" })).toBeChecked();
+    const links = main.getByRole("region", { name: "Suggested links" });
+    await expect(links.getByRole("listitem")).toHaveText(/sales\.returns\.customer_id is the same as customers\.id/);
+    await looks("121-suggested-links");
+    await links.getByRole("button", { name: "Link sales.returns.customer_id" }).click();
+    await expect(links).toHaveCount(0);
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Changes saved")).toBeVisible();
+    await fresh();
+    await expect(box).toHaveValue("Sold per customer");
+    await expect(tick("sales")).toBeChecked();
+    await expect(tick("hr")).not.toBeChecked();
+    expect(await questionsSent()).toBe(before);
+    // By keyboard only: Enter in the question, Enter on the button.
+    await box.focus();
+    await page.keyboard.press("Enter");
+    await expect(step.getByRole("button", { name: "Use these schemas" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    const answers = main.locator("article");
+    await expect(answers.getByText("Used: public, sales")).toBeVisible();
+    await expect(step).toHaveCount(0);
+    await expect(chip("public, sales")).toBeVisible();
+    await looks("122-used");
+
+    // Changed in the middle: the next question uses the new one, the earlier answer keeps its line.
+    await chip("public, sales").click();
+    await tick("public").uncheck();
+    await page.keyboard.press("Escape");
+    await expect(chip("public, sales")).toBeVisible();
+    await chip("public, sales").click();
+    await tick("public").uncheck();
+    await step.getByRole("button", { name: "Use these schemas" }).click();
+    await expect(chip("sales")).toBeVisible();
+    await expect(box).toBeFocused();
+    await box.fill("What was sold?");
+    await page.keyboard.press("Enter");
+    await expect(answers.nth(1).getByText("Used: sales", { exact: true })).toBeVisible();
+    await expect(answers.nth(0).getByText("Used: public, sales")).toBeVisible();
+    // No answer, and not every schema was used.
+    await box.fill("help me");
+    await page.keyboard.press("Enter");
+    await expect(answers.nth(2).getByText("Only sales was searched.")).toBeVisible();
+    await looks("123-only-sales");
+    await answers.nth(2).getByRole("button", { name: "Ask all schemas" }).click();
+    await expect(tick("hr")).toBeChecked();
+    await expect(step.getByText("Then your question is sent: help me")).toBeVisible();
+    await step.getByRole("button", { name: "Cancel" }).click();
+    // Editing an earlier question says what is different now.
+    await main.getByRole("paragraph").filter({ hasText: "Sold per customer" }).hover();
+    await main.getByRole("button", { name: /edit/i }).first().click();
+    await expect(main.getByText("It was asked with public, sales. Now it uses sales.")).toBeVisible();
+    await shot("124-edited");
+    await page.keyboard.press("Enter");
+    await expect(answers).toHaveCount(1);
+    await expect(answers.getByText("Used: sales", { exact: true })).toBeVisible();
+
+    // The source changes: a new schema is said and not used; one that is gone has to be chosen again.
+    const chat = main.getByRole("heading", { level: 1 }), title = (await chat.textContent())!;
+    const untick = async (...n: string[]) => {
+      await nav("Data sources");
+      await page.getByRole("button", { name: "Settings for Company" }).click();
+      await page.getByRole("tab", { name: "Tables and context" }).click();
+      for (const x of n) await main.getByRole("checkbox", { name: `All of ${x}` }).click();
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByText("Changes saved").last()).toBeVisible();
+      await page.getByRole("complementary").getByRole("button", { name: title }).first().click();
+    };
+    await untick("sales");
+    await expect(main.getByText("sales has no selected tables any more. Choose the schemas again before the next question.")).toBeVisible();
+    await box.fill("What was sold?");
+    await page.keyboard.press("Enter");
+    await expect(step.getByText("sales has no selected tables any more.")).toBeVisible();
+    await shot("125-gone");
+    await tick("All schemas").check();
+    await step.getByRole("button", { name: "Use these schemas" }).click();
+    await expect(answers.nth(1).getByText("Used: public")).toBeVisible();
+    await untick("sales");
+    await expect(main.getByText("sales is new in Company, and not used in this chat.")).toBeVisible();
+    await shot("126-new-schema");
+    // Asking the same again after a change: said first, sent with one click.
+    await main.getByRole("button", { name: "Change", exact: true }).click();
+    await tick("hr").uncheck();
+    await tick("sales").check();
+    await step.getByRole("button", { name: "Use these schemas" }).click();
+    await main.getByRole("button", { name: "Ask again" }).last().click();
+    await expect(step.getByText("It was asked with hr, public. Now it uses public, sales.")).toBeVisible();
+    await step.getByRole("button", { name: "Use these schemas" }).click();
+    await expect(answers.nth(1).getByText("Used: public, sales")).toBeVisible();
+
+    // A new chat has the last choice filled in, and still waits for the click.
+    await fresh();
+    await expect(tick("public")).toBeChecked();
+    await expect(tick("sales")).toBeChecked();
+    await expect(tick("hr")).not.toBeChecked();
+    const sent = await questionsSent();
+    // Narrow.
+    await page.setViewportSize({ width: 880, height: 700 });
+    await looks("127-choose-narrow");
+    expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+    // Ask AI in the SQL Editor: once per tab, with the schema of the tab filled in.
+    await nav("SQL Editor");
+    await page.getByRole("button", { name: "New query" }).click();
+    if (!(await main.getByRole("button", { name: "Company", exact: true }).count())) await main.getByRole("button", { name: /^(Sample shop|Test database|Picked)$/ }).first().click().then(() => page.getByRole("menuitem").filter({ hasText: "Company" }).click());
+    await main.getByLabel("Ask AI", { exact: true }).fill("what was sold");
+    await page.keyboard.press("Enter");
+    await expect(tick("public")).toBeChecked();
+    await expect(tick("sales")).not.toBeChecked();
+    expect(await questionsSent()).toBe(sent);
+    await tick("sales").check();
+    await looks("128-editor-narrow");
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await looks("129-editor");
+    await step.getByRole("button", { name: "Use these schemas" }).click();
+    await expect(page.getByLabel("Query", { exact: true })).toContainText("sales.orders");
+    await expect(chip("public, sales")).toBeVisible();
+    // A fix: the schemas in the query count, so nothing is asked.
+    await write("select amout from sales.orders");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await page.getByRole("button", { name: "Fix with AI" }).click();
+    await expect(page.getByText("Adds up order value, without cancelled orders.")).toBeVisible();
+    await expect(step).toHaveCount(0);
+    await nav("Data sources");
+    await page.getByRole("button", { name: "Settings for Company" }).click();
+    await main.getByRole("button", { name: "More", exact: true }).first().click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
+  } finally { inDatabase("", `drop database if exists ${db} with (force)`); }
 });
 
 test("connect without a database name, choose it, and change it later", async () => {

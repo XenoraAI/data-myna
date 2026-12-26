@@ -83,6 +83,7 @@ class AssistBody(BaseModel):
     sql: str = Field(default="", max_length=100_000)
     prompt: str = Field(default="", max_length=4000)
     error: str = Field(default="", max_length=4000)
+    schemas: list[str] = Field(default=[], max_length=500)  # those the person confirmed for this tab
     runId: str
 
 
@@ -177,7 +178,7 @@ async def edits(ds_id: str, b: EditsBody):
 
 @router.post("/assist")
 async def assist(ds_id: str, b: AssistBody):
-    return await run(editor.assist, TENANT, ds_id, b.action, b.sql, b.prompt, b.error, run_id=b.runId)
+    return await run(editor.assist, TENANT, ds_id, b.action, b.sql, b.prompt, b.error, b.schemas, run_id=b.runId)
 
 
 @router.get("/history")

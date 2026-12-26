@@ -1,5 +1,6 @@
 import { APP_NAME } from "./name";
 import type { Desktop } from "../../electron/preload";
+import type { Facts } from "../ask/scope";
 import type { Context, Loaded } from "../sources/context";
 import type { Cell, Message, Result, Rows, Step, Match, SendTo, Vote } from "./nlsql/types";
 
@@ -30,6 +31,7 @@ export interface Datasource {
   id: string; name: string; connector: Connector; status: "Connected" | "Error" | "Needs attention"; /** Its saved password does not open. */ locked: boolean; statusMessage: string | null;
   location: string; currency: string; llmConfigId: string | null; /** Databases that the SQL Editor may only read; "" is the source's own. */ readOnly: string[];
   tablesSelected: number; tablesTotal: number; columnsCount: number; rowsApprox: number; semanticCoverage: number; verifiedQueries: number;
+  /** Those with selected tables (MongoDB: databases). */ schemas: { name: string; tables: number }[];
   queries7d: number; serverVersion: string | null; lastSyncedAt: string | null; createdAt: string; updatedAt: string;
   enrichError?: string | null;
 }
@@ -191,6 +193,8 @@ export const api = {
   /** `saved`: the text that the person started from; another one there now is a CONFLICT. `base`: the text to save, or with
    *  `context` the one that the form was filled from. `lose`: they agreed that comments go. Without it the engine asks: LOSES_COMMENTS. */
   saveContext: (id: string, b: { saved: string; base: string; context?: Context; lose?: boolean }) => call<DatasourceDetail>("PUT", `${ds(id)}/context`, b),
+  /** What is described and linked, schema by schema. */
+  schemaFacts: (id: string) => call<Facts>("GET", `${ds(id)}/schema-facts`),
   contextFromText: (id: string, text: string) => call<Pick<Loaded, "text" | "context">>("POST", `${ds(id)}/context/form`, { text }),
   contextAsText: (id: string, base: string, context: Context, lose = false) => call<{ text: string }>("POST", `${ds(id)}/context/text`, { base, context, lose }),
   /** At most 40 tables: that is one request to the AI. */
@@ -204,9 +208,9 @@ export const api = {
     call<FilePreview[]>("POST", "/files/preview", { path, taken, delimiter, encoding }),
 
   /** Starter questions, made without the AI. */
-  suggestions: (id: string) => call<Starters>("GET", `${ds(id)}/suggestions`),
+  suggestions: (id: string, schemas: string[] = []) => call<Starters>("GET", `${ds(id)}/suggestions?${new URLSearchParams(schemas.map((s) => ["schemas", s]))}`),
   /** Asks the AI for them. The engine keeps them. */
-  suggest: (id: string, runId: string) => call<Starters>("POST", `${ds(id)}/suggestions`, { runId }),
+  suggest: (id: string, runId: string, schemas: string[] = []) => call<Starters>("POST", `${ds(id)}/suggestions`, { runId, schemas }),
   quality: (source = "") => call<QualityPage>("GET", `/quality?${new URLSearchParams({ source })}`),
   resolveAnswer: (chat: string, id: string, resolved: boolean) => call<void>("POST", "/quality/resolved", { chat, id, resolved }),
   verify: (id: string, question: string, sql: string, replaces = "") => call<void>("POST", `${ds(id)}/verified`, { question, sql, replaces }),
@@ -238,7 +242,7 @@ export const api = {
   definition: (id: string, routine: string, database = "") => call<{ create: string }>("GET", `${ds(id)}/definition?${new URLSearchParams({ id: routine, database })}`),
   tableRows: (id: string, b: { database?: string; schema: string; name: string; maxRows: number; runId: string }) => call<EditableRows>("POST", `${ds(id)}/table-rows`, b),
   editRows: (id: string, b: { database?: string; schema: string; name: string; edits: RowEdit[]; runId: string } & Partial<Agreed>) => call<RunAnswer>("POST", `${ds(id)}/edits`, b),
-  assist: (id: string, b: { action: "write" | "explain" | "fix"; sql?: string; prompt?: string; error?: string; runId: string }) =>
+  assist: (id: string, b: { action: "write" | "explain" | "fix"; sql?: string; prompt?: string; error?: string; schemas?: string[]; runId: string }) =>
     call<{ sql: string | null; text: string }>("POST", `${ds(id)}/assist`, b),
   history: (id: string) => call<HistoryEntry[]>("GET", `${ds(id)}/history`),
   saved: (id: string) => call<SavedQuery[]>("GET", `${ds(id)}/saved`),
@@ -278,7 +282,7 @@ async function* events(path: string, body: unknown) {
 }
 
 /** Asks a question. `onStep` hears each step of an investigation as it finishes. */
-export async function ask(id: string, b: { question: string; history: Turn[]; others: string[]; sendTo?: SendTo; mode: "quick" | "agent"; runId: string }, onStep: (s: Step) => void): Promise<Result> {
+export async function ask(id: string, b: { question: string; history: Turn[]; others: string[]; sendTo?: SendTo; /** By source: those the person confirmed. The engine refuses a source with several without it. */ schemas: Record<string, string[]>; mode: "quick" | "agent"; runId: string }, onStep: (s: Step) => void): Promise<Result> {
   for await (const ev of events(`${ds(id)}/ask`, b)) {
     if (ev.type === "step") onStep(ev.step);
     else return ev.result;

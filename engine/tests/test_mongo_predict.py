@@ -89,7 +89,8 @@ def call(query, field="at", **more):
 def ask(place, monkeypatch, turns, question="Predict orders for the next 3 months", source=None, mode="quick"):
     llm = ToolLLM(turns)
     monkeypatch.setattr(agent, "llm", llm)
-    r = place.post(f"/datasources/{source or place.one}/ask", json={"question": question, "mode": mode, "runId": uuid.uuid4().hex, "history": []})
+    r = place.post(f"/datasources/{source or place.one}/ask", json={"question": question, "mode": mode, "runId": uuid.uuid4().hex, "history": [],
+                                                                             "schemas": {place.all: ["dmp_shop", "dmp_crm"]}})
     last = [json.loads(line) for line in r.text.splitlines()][-1]
     return last.get("result") or last, llm
 

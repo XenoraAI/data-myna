@@ -5,7 +5,7 @@ import { YamlEditor } from "@/editor/code";
 import { api, ApiError, toError, type Changes, type DatasourceDetail, type Moved, type Schema, type TableInfo } from "@/lib/api";
 import { ai, currentSource, leaveNow, leaving, setUnsaved, view as screen } from "@/lib/state";
 import { Button, Checkbox, cx, Confirm, ErrorNote, IconButton, Input, Segmented, Spinner } from "@/ui/primitives";
-import { inOrder, keyOf, problems as findProblems, progress, same, startBranches, toContext, toDraft, withoutGone, type Branches, type Context, type Draft, type Loaded, type TableText } from "./context";
+import { inOrder, keyOf, likelyLinks, problems as findProblems, progress, same, startBranches, toContext, toDraft, withoutGone, type Branches, type Context, type Draft, type Loaded, type TableText } from "./context";
 import { AT_ONCE, describe as startDescribing, forgetJob, jobs, stopDescribing } from "./describing";
 import { MeasuresAndRules } from "./measures";
 import { MANY, MOST, nounOf } from "./table-picker";
@@ -171,7 +171,8 @@ interface PartProps {
 function TablesPart(p: PartProps) {
   const { schema, saved, draft, change, locked, dirty, noun, wrong, branches } = p;
   const [q, setQ] = useState("");
-  const [only, setOnly] = useState<"all" | "selected">("all");
+  const [only, setOnly] = useState<"all" | "selected" | "missing">(() => { const v = screen.get(); return v.name === "sources" && v.missing ? "missing" : "all"; });
+  const [refused, setRefused] = useState<string[]>([]); // suggested links that the person closed
   const [meanwhile, setMeanwhile] = useState<Record<string, boolean>>({}); // opened and closed while searching: afterwards it is as before
   const [open, setOpen] = useState<string>();
   const [asking, setAsking] = useState<string[]>();
@@ -206,8 +207,14 @@ function TablesPart(p: PartProps) {
   const byTable = useMemo(() => Map.groupBy(wrong.filter((w) => w.table), (w) => w.table!), [wrong]);
   const news = useMemo(() => new Set(p.news?.changes?.new), [p.news]);
 
+  // Those without a description when the filter was chosen or something was saved: a table does not go while it is being described.
+  const lacking = useMemo(() => new Set(only === "missing" ? all.live.filter((x) => Object.hasOwn(tables, x.key) && progress(x.t, tables[x.key], isFresh(x.key)).needs).map((x) => x.key) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [only, saved]);
+  const links = useMemo(() => (p.s.connector === "mongodb" ? [] : likelyLinks(schema, draft.context, isFresh)).filter((l) => !refused.includes(`${l.table}.${l.column}`)), [schema, draft.context, refused]);
+
   const find = q.trim().toLowerCase();
-  const shown = [...all.gone, ...all.live].filter((x) => (x.t?.id ?? x.key).toLowerCase().includes(find) && (only === "all" || Object.hasOwn(tables, x.key)));
+  const shown = [...all.gone, ...all.live].filter((x) => (x.t?.id ?? x.key).toLowerCase().includes(find) && (only === "all" || (only === "missing" ? lacking.has(x.key) : Object.hasOwn(tables, x.key))));
   const on = shown.filter((x) => Object.hasOwn(tables, x.key)), off = shown.filter((x) => !Object.hasOwn(tables, x.key));
 
   const put = useCallback((keys: string[], select: boolean) => change((d) => {
@@ -250,7 +257,7 @@ function TablesPart(p: PartProps) {
       onSelect={select} onOpen={toggle} onChange={edit} onDescribe={describeOne} />));
 
   // The tree: a schema (MySQL and MongoDB: a database), and in it its tables, the selected ones first.
-  const narrow = !!find || only === "selected";
+  const narrow = !!find || only !== "all";
   const hits = Map.groupBy(tree ? [...on, ...off].filter((x) => x.t) : [], (x) => x.t!.schema);
   let drawn = 0;
   const nodes = [...schemas].filter(([name]) => hits.has(name)).map(([name, whole]) => {
@@ -309,11 +316,26 @@ function TablesPart(p: PartProps) {
       <NextStep {...p} selected={count} needing={needing} onDescribe={() => p.describe()} onRemoveGone={() => change((d) => withoutGone(d, schema))} />
       {p.files}
       {unread && <ErrorNote error={unread} />}
+      {!!links.length && <section aria-label="Suggested links" className="rounded-xl border px-4 py-3">
+        <h3 className="font-medium">Do these columns belong together?</h3>
+        <p className="mb-2 text-xs text-muted">Link two columns if they hold the same thing. Then a question can use both {kind}s. The app looked only at their names and types.</p>
+        <ul className="divide-y">{links.slice(0, LINKS).map((l) => {
+          const name = `${l.table}.${l.column}`;
+          return (
+            <li key={name} className="flex items-center gap-2 py-1.5">
+              <span className="min-w-0 flex-1 wrap-anywhere"><span className="font-mono text-xs">{name}</span> <span className="text-muted">is the same as</span> <span className="font-mono text-xs">{l.to}.{l.toColumn}</span></span>
+              <Button small disabled={locked} aria-label={`Link ${name}`} onClick={() => edit(l.table, (t) => ({ ...t, columns: { ...t.columns, [l.column]: { ...t.columns?.[l.column], joins: `${l.to}.${l.toColumn}` } } }))}>Link</Button>
+              <IconButton label={`Not the same: ${name}`} icon={X} onClick={() => setRefused((r) => [...r, name])} />
+            </li>
+          );
+        })}</ul>
+        {links.length > LINKS && <p className="pt-1 text-xs text-muted">And {links.length - LINKS} more, after these.</p>}
+      </section>}
       <div className="overflow-clip rounded-xl border">
         <div className="sticky top-0 z-[5] flex items-center gap-3 bg-sunken px-3 py-2">
           <Checkbox label={`All ${noun}s`} disabled={locked} checked={!!shown.length && !off.length} some={!!on.length} onChange={selectAll} />
           <Input type="search" aria-label={`Find a ${noun}`} placeholder={tree ? `Find a ${noun} or ${kind}` : `Find a ${noun}`} value={q} onChange={(e) => { setQ(e.target.value); setMeanwhile({}); }} className="h-7! max-w-64 min-w-0" />
-          {tree && <Segmented label="Show" value={only} onChange={(v) => { setOnly(v); setMeanwhile({}); }} options={[{ value: "all", label: "All" }, { value: "selected", label: "Selected" }]} />}
+          {tree && <Segmented label="Show" value={only} onChange={(v) => { setOnly(v); setMeanwhile({}); }} options={[{ value: "all", label: "All" }, { value: "selected", label: "Selected" }, ...(needing || only === "missing" ? [{ value: "missing" as const, label: "Not described" }] : [])]} />}
           {tree && nodes.length > 1 && <Button small variant="ghost" onClick={() => setNodes(nodes.map((n) => n.name), anyClosed)}>{anyClosed ? "Open all" : "Close all"}</Button>}
           <span className={cx("ml-auto shrink-0 text-xs tabular-nums", count > MOST ? "text-bad" : "text-muted")}><span>{targets.length.toLocaleString()} of {schema.tables.length.toLocaleString()} selected</span>{count > MOST && `, at most ${MOST}`}</span>
         </div>
@@ -325,7 +347,7 @@ function TablesPart(p: PartProps) {
             {!!off.length && <li key=" off" className="border-t bg-sunken px-3 py-1.5 text-xs font-medium text-muted">Not selected: only the SQL Editor uses these</li>}
             {rows(off)}
           </>}
-          {!shown.length && <li key=" none" role={tree ? "none" : undefined} className="border-t px-3 py-2 text-muted">{!schema.tables.length ? `This login sees no ${noun}s.` : find ? `No ${noun} matches.` : `No ${noun} is selected.`}</li>}
+          {!shown.length && <li key=" none" role={tree ? "none" : undefined} className="border-t px-3 py-2 text-muted">{!schema.tables.length ? `This login sees no ${noun}s.` : find ? `No ${noun} matches.` : only === "missing" && count ? `All selected ${noun}s are described.` : `No ${noun} is selected.`}</li>}
         </ul>
       </div>
       {asking && <Confirm title={`Select ${asking.length} ${noun}s?`} action={`Select ${asking.length} ${noun}s`} onClose={() => setAsking(undefined)} onConfirm={() => put(asking, true)}
@@ -334,6 +356,7 @@ function TablesPart(p: PartProps) {
   );
 }
 const NONE: Target[] = [];
+const LINKS = 6; // suggested ones shown at a time
 /** While searching, schemas with hits open by themselves until this many tables are drawn. */
 const AT_FIRST = 300;
 

@@ -2,6 +2,7 @@
 
 Engine work goes through adapters, semantic work through semantic/, persistence through the repository."""
 import re
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -226,6 +227,11 @@ class DatasourceService:
         except ConnectorError:  # its password does not open: the text can still be read
             kept = {}
         return {"text": row["semantic_yaml"], "context": editing.plain(catalog_or_none(row["semantic_yaml"])), "kept": editing.plain(kept)}
+
+    def schema_facts(self, tenant_id: str, ds_id: str) -> dict:
+        """What is described and linked, for the person who chooses schemas. Reads neither the database nor the AI."""
+        ds = self.queries.get_database(tenant_id, ds_id)
+        return catalog.facts(catalog_or_none(ds.semantic_yaml), self.queries.get_connection(ds.connector, ds.connection).default_schema())
 
     def context_form(self, tenant_id: str, ds_id: str, text: str) -> dict:
         """Text that somebody typed, for the form. What is wrong in it has to be put right in the text."""
@@ -664,7 +670,7 @@ def stats(cat: dict, live: list[Table], ds: str) -> dict:
     by_key = {catalog.table_key(t, ds): t for t in live}
     keys = [k for k in cat.get("tables", {}) if k in by_key]
     cols = sum(len(catalog.visible_columns(cat["tables"][k] or {})) for k in keys)
-    return {"tablesSelected": len(keys), "tablesTotal": len(live), "columnsCount": cols,
+    return {"tablesSelected": len(keys), "tablesTotal": len(live), "columnsCount": cols, "schemas": Counter(by_key[k].schema for k in keys),
             "rowsApprox": sum(by_key[k].rowCount or 0 for k in keys),
             "sizeBytes": sum(by_key[k].sizeBytes or 0 for k in keys),
             "semanticCoverage": catalog.coverage(cat),
@@ -694,6 +700,7 @@ def to_api(row: dict, q7: dict[str, int] | None = None, detail: bool = False) ->
         "llmConfigId": ((row["settings"] or {}).get("answers") or {}).get("llmConfigId"),
         "readOnly": read_only(row["connector"], row["settings"]),
         **{k: st.get(k, 0) for k in ("tablesSelected", "tablesTotal", "columnsCount", "rowsApprox", "semanticCoverage", "verifiedQueries")},
+        "schemas": [{"name": n, "tables": c} for n, c in sorted((st.get("schemas") or Counter(t.partition(".")[0] for t in row["tables"] or [])).items())],
         "queries7d": (q7 or {}).get(row["id"], 0), "serverVersion": row["server_version"],
         "lastSyncedAt": row["last_synced_at"].isoformat() if row["last_synced_at"] else None,
         "createdAt": row["created_at"].isoformat(), "updatedAt": row["updated_at"].isoformat(),

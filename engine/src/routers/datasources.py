@@ -142,6 +142,11 @@ async def get_context(ds_id: str):
     return await run(sources.context, TENANT, ds_id)
 
 
+@router.get("/datasources/{ds_id}/schema-facts")
+async def schema_facts(ds_id: str):
+    return await run(sources.schema_facts, TENANT, ds_id)
+
+
 @router.put("/datasources/{ds_id}/context")
 async def save_context(ds_id: str, b: ContextBody):
     return await run(sources.save_context, TENANT, ds_id, b.saved, b.base, b.context, b.lose)

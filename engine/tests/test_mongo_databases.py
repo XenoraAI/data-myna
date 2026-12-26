@@ -193,7 +193,7 @@ def test_a_source_of_every_database(api, server, every):
     assert [t["id"] for t in api.get(f"{every}/schema", params={"database": "dmn_shop"}).json()["tables"]] == THREE[1:]
     # the AI is told to name it
     fake_ai.Handler.seen.clear()
-    api.post(f"{every}/ask", json={"question": "Top customers", "runId": uuid.uuid4().hex, "history": []})
+    api.post(f"{every}/ask", json={"question": "Top customers", "runId": uuid.uuid4().hex, "history": [], "schemas": {every.rpartition("/")[2]: ["dmn_shop", "dmn_crm"]}})
     told = json.dumps(fake_ai.Handler.seen[:1])
     assert "EVERY query must name its database" in told and "dmn_shop.eu.orders" in told and "dmn_hr" not in told
     assert api.post(f"{every}/refresh").status_code == 200
@@ -207,7 +207,7 @@ def test_a_field_kept_from_the_ai_in_one_of_two_same_names(api, server, every):
     from service.sql_query_service import checked
     ds = queries.get_database(TENANT, every.rpartition("/")[2])
     adapter = queries.get_connection(ds.connector, ds.connection)
-    ctx = queries.get_semantic_layer(adapter, ds.semantic_yaml)
+    ctx = queries.get_semantic_layer(adapter, ds.semantic_yaml, schemas=["dmn_shop", "dmn_crm"])
     rows = lambda db: checked(ctx, adapter, guard(q("orders", database=db), ctx.allowed, "")).run
     assert "phone" not in json.loads(json.dumps(adapter.run_readonly(rows("dmn_crm"), 10)))["columns"]
     assert "city" in adapter.run_readonly(rows("dmn_shop"), 10)["columns"]

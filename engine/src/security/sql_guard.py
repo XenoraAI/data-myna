@@ -175,6 +175,13 @@ def validate(sql: str, allowed: set[str] | None, default_schema: str, max_rows: 
     return _capped(tree, max_rows, dialect)
 
 
+def schemas_of(sql: str, default_schema: str, dialect: str) -> set[str]:
+    """The schemas whose tables a query reads. What does not parse raises."""
+    found = [(_eff(t.args.get("db"), dialect), _eff(t.this, dialect), t) for t in sqlglot.parse_one(sql, read=dialect).find_all(exp.Table)
+             if isinstance(t.this, exp.Identifier)]
+    return {schema or default_schema for schema, name, t in found if schema or not _is_cte(t, name, dialect)}
+
+
 def one_more(sql: str, max_rows: int, dialect: str) -> str:
     """What validate() returned, asking for one row more than is kept, so that a cut result shows.
     Also where the query itself has this limit: a saved query got it from us."""

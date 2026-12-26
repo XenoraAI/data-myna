@@ -164,3 +164,4 @@ class SemanticContext:
     schema_text: str             # catalog rendered for the prompt
     glossary_text: str
     personal: Any = None         # security/personal.py: which columns the AI may not see
+    several: bool = False        # the source has selected tables in more than one schema

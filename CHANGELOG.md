@@ -39,6 +39,12 @@ Versions follow [semver](https://semver.org).
 - MongoDB: predictions work, in Quick. The app itself looks at how a date is stored: as a date, as text or as a number. If text such as 03/04/2026 does not show whether the day or the month is first, it asks instead of guessing. Documents without a readable date are counted and named.
 - MongoDB: in a prediction, a list inside a document (the items of an order) does not count the document twice.
 - MongoDB: Investigate says that it does not work there yet, with a button that asks the same question in Quick. A query that takes too long says what to do.
+- Several schemas (in MongoDB: databases) in one data source: before the first question of a chat you tick which ones it may use, and confirm. Nothing goes to the AI before that. The AI gets only the tables of these schemas, and a query on any other is refused, in Quick, Investigate, predictions, suggested questions and questions about several sources. You can change the choice at any time.
+- With more than one schema ticked, a note says what helps: how many tables are not described, which schemas nothing links, and which table names exist more than once. It leads to the tables that are not described.
+- Ask AI in the SQL Editor asks the same once per query tab. For "Fix with AI", the schemas in the query count as chosen. "Explain with AI" sends only the query.
+- If a chosen schema no longer has selected tables, the chat asks again. A new schema is named, and not used until you tick it.
+- Under an answer, "Used" names the schemas that its queries really read. If there is no answer and only some schemas were searched, "Ask all schemas" asks again with all.
+- Tables and context suggests links between columns of different schemas that look like the same thing, such as `customer_id`. Nothing is linked until you say so. "Not described" shows only the tables that still need a description.
 - Counts no longer look like money: "Total tenants" is 2, not $2. Only a column that is clearly an amount gets the currency, in figures, tables and charts.
 
 ## 1.2.0, not released yet

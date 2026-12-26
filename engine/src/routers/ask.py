@@ -1,7 +1,7 @@
 """Questions in plain English, and the Stop button."""
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from common import cancel
@@ -26,11 +26,15 @@ class SendTo(BaseModel):
     sources: list[str] = Field(max_length=3)
 
 
+Schemas = Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=500)]
+
+
 class AskBody(BaseModel):
     question: str = Field(min_length=2, max_length=4000)
     history: list[Turn] = Field(default=[], max_length=50)  # earlier turns, oldest first
     others: list[str] = Field(default=[], max_length=2)  # more sources that the question is about
     sendTo: SendTo | None = None
+    schemas: dict[str, Schemas] = Field(default={}, max_length=3)  # by source: those the person confirmed for this question
     mode: Literal["quick", "agent"] = "quick"
     runId: str
 
@@ -40,21 +44,22 @@ def ask(ds_id: str, b: AskBody):
     """NDJSON, one object per line: {"type": "step"|"result"|"error", ...}. Quick mode sends only the result."""
     history = [t.model_dump() for t in b.history]
     send_to = b.sendTo and b.sendTo.model_dump()
+    chosen = b.schemas.get(ds_id)
 
     def events():
         if b.others:
             if b.mode == "agent":
                 raise ConnectorError("UNSUPPORTED", "Investigate works on one data source.", "Choose Quick, or ask about one source.")
-            yield {"type": "result", "result": cross.query(TENANT, [ds_id, *b.others], b.question, history, send_to=send_to)}
+            yield {"type": "result", "result": cross.query(TENANT, [ds_id, *b.others], b.question, history, send_to=send_to, schemas=b.schemas)}
         elif b.mode == "agent":
-            yield from agent.investigate_stream(TENANT, ds_id, b.question, history, send_to=send_to)
+            yield from agent.investigate_stream(TENANT, ds_id, b.question, history, send_to=send_to, schemas=chosen)
         elif needs_forecast(b.question):
-            for ev in agent.investigate_stream(TENANT, ds_id, b.question, history, send_to=send_to):
+            for ev in agent.investigate_stream(TENANT, ds_id, b.question, history, send_to=send_to, schemas=chosen):
                 if ev["type"] == "result":
                     escalated(ev["result"])
                 yield ev
         else:
-            yield {"type": "result", "result": queries.query(TENANT, ds_id, b.question, history, send_to=send_to)}
+            yield {"type": "result", "result": queries.query(TENANT, ds_id, b.question, history, send_to=send_to, schemas=chosen)}
 
     return stream(events(), b.runId)
 
@@ -65,19 +70,20 @@ async def cancel_run(run_id: str):
 
 
 @router.get("/datasources/{ds_id}/suggestions")
-async def suggestions(ds_id: str):
+async def suggestions(ds_id: str, schemas: Annotated[list[str], Query(max_length=500)] = []):
     """Starter questions. Sends nothing to the AI."""
-    return await run(queries.suggestions, TENANT, ds_id)
+    return await run(queries.suggestions, TENANT, ds_id, schemas)
 
 
 class SuggestBody(BaseModel):
     runId: str
+    schemas: Schemas = []
 
 
 @router.post("/datasources/{ds_id}/suggestions")
 async def suggest(ds_id: str, b: SuggestBody):
     """Asks the AI for starter questions."""
-    return await run(queries.suggest, TENANT, ds_id, run_id=b.runId)
+    return await run(queries.suggest, TENANT, ds_id, b.schemas, run_id=b.runId)
 
 
 class End(BaseModel):

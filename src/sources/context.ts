@@ -74,6 +74,30 @@ export function progress(t: TableInfo | undefined, spec: TableText | null, fresh
   return { needs: true, label: all ? `The ${t?.kind === "collection" ? "collection" : "table"} is not described` : `${done.length} of ${columns.length} ${fieldOf(t)}s described` };
 }
 
+export interface Link { table: string; column: string; to: string; toColumn: string }
+/** Columns of different schemas that look like the same thing, for the person to confirm: the same name and type as the
+ *  primary key of another table, or customer_id for the id of customers. Only where one place fits. */
+export function likelyLinks(schema: Schema, c: Context, fresh: (key: string) => boolean): Link[] {
+  const tables = schema.tables.filter((t) => Object.hasOwn(c.tables, keyOf(t, schema.defaultSchema))), found: Link[] = [];
+  const keys = new Map<string, TableInfo[]>(); // "customers.id" and ".customer_id", with the type
+  const put = (k: string, t: TableInfo) => keys.set(k, [...(keys.get(k) ?? []), t]);
+  for (const t of tables) for (const k of t.columns) if (k.isPrimaryKey) put(k.name.toLowerCase() === "id" ? `${t.name.toLowerCase()}.id ${k.dataType}` : `.${k.name.toLowerCase()} ${k.dataType}`, t);
+  for (const t of tables) {
+    const table = keyOf(t, schema.defaultSchema), info = new Map(t.columns.map((x) => [x.name, x]));
+    for (const { name, text, gone, hidden } of columnsOf(t, c.tables[table], fresh(table))) {
+      const own = info.get(name);
+      if (gone || hidden || !own || text.joins || own.foreignKey || own.isPrimaryKey) continue;
+      const low = name.toLowerCase(), one = low.replace(/_?id$/, "");
+      const names = one && one !== low ? [one, `${one}s`, `${one}es`, one.replace(/y$/, "ies")] : [];
+      const fit = [...new Set([`.${low} ${own.dataType}`, ...names.map((n) => `${n}.id ${own.dataType}`)].flatMap((k) => keys.get(k) ?? []))].filter((x) => x !== t);
+      if (fit.length !== 1 || fit[0].schema === t.schema) continue;
+      const toColumn = fit[0].columns.find((x) => x.isPrimaryKey && x.name.toLowerCase() === low)?.name ?? fit[0].columns.find((x) => x.isPrimaryKey && x.name.toLowerCase() === "id")!.name;
+      found.push({ table, column: name, to: keyOf(fit[0], schema.defaultSchema), toColumn });
+    }
+  }
+  return found;
+}
+
 /** Was something written that is worth keeping? */
 export const written = (spec: TableText | null | undefined) =>
   !!spec && (some(spec.description) || !!spec.synonyms?.length || Object.values(spec.columns ?? {}).some((c) => (some(c?.description) && c?.description !== "Primary key") || !!c?.pii || Object.values(c?.values ?? {}).some(some)));

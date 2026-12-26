@@ -54,6 +54,11 @@ def reply(prompt: str, question: str) -> str:
         by_month = {"collection": "reviews", "pipeline": [{"$group": {"_id": {"$substrCP": ["$held.on", 0, 7]}, "reviews": {"$sum": 1}}},
                                                          {"$sort": {"_id": 1}}, {"$project": {"_id": 0, "month": "$_id", "reviews": 1}}]}
         return json.dumps({"sql": by_month, "explanation": "Counts the reviews of each month.", "assumptions": [], "chart": "line"})
+    if "sold" in q:  # a source with the schemas public and sales
+        both = "sales.orders" in prompt and "JOIN customers.id" in prompt
+        sql = ("select c.name, sum(o.amount) as total from sales.orders o join customers c on c.id = o.customer_id group by 1 order by 2 desc" if both
+               else "select sum(amount) as total from sales.orders" if "sales.orders" in prompt else "select count(*) as customers from customers")
+        return json.dumps({"sql": sql, "explanation": "Adds up what was sold.", "assumptions": []})
     sql = "select order_amount, discount_amount from orders" if "every order" in q else TOP_CUSTOMERS if "customer" in q else BY_CATEGORY if "categor" in q else BY_MONTH
     return json.dumps({"sql": sql, "explanation": "Adds up order value, without cancelled orders.",
                        "assumptions": ["Cancelled orders are left out"], "chart": None})

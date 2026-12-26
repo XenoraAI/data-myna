@@ -11,6 +11,7 @@
 
 Routers call this; it never touches HTTP."""
 import hashlib
+import json
 import re
 import time
 from contextlib import contextmanager
@@ -35,8 +36,8 @@ from service.schema_cache import live_schema, marked
 from files import store
 
 logger = get_logger(__name__)
-def _version(ds: DataSource) -> str:
-    return hashlib.sha1((ds.semantic_yaml or "").encode()).hexdigest()
+def _version(ds: DataSource, schemas: list[str] | None = None) -> str:
+    return hashlib.sha1(((ds.semantic_yaml or "") + "".join(f"\n{s}" for s in sorted(schemas or []))).encode()).hexdigest()
 
 
 
@@ -160,6 +161,38 @@ def run_capped(adapter: DatabaseAdapter, safe: str, max_rows: int, timeout_ms: i
     return adapter.run_readonly(safe, max_rows, timeout_ms)
 
 
+EVERY = ("*",)  # instead of a person's choice, where nothing goes to the AI
+
+
+def _chosen(tables: list[Table], schemas, what: str) -> set[str]:
+    """The schemas (MongoDB: databases) that the person chose for this question. Nothing goes to the AI before they did."""
+    there = {t.schema for t in tables}
+    if schemas is EVERY or (not schemas and len(there) < 2):
+        return there
+    if not schemas:
+        raise ConnectorError("CHOOSE_SCHEMAS", f"Choose the {what}s that this question may use.", "Nothing was sent to the AI yet.")
+    if gone := sorted(set(schemas) - there):
+        raise ConnectorError("CHOOSE_SCHEMAS", f"{' and '.join(gone)} {'has' if len(gone) == 1 else 'have'} no selected tables any more.",
+                             f"Choose the {what}s again. Nothing was sent to the AI yet.")
+    return set(schemas)
+
+
+def schemas_read(adapter: DatabaseAdapter, queries) -> list[str]:
+    """The schemas (MongoDB: databases) that these queries read."""
+    out: set[str] = set()
+    for q in queries:
+        if adapter.sqlglot_dialect:
+            out |= sql_guard.schemas_of(q, adapter.default_schema(), adapter.sqlglot_dialect)
+        else:
+            out.add(json.loads(q).get("database") or adapter.default_schema())
+    return sorted(out)
+
+
+def used_schemas(ctx: SemanticContext, adapter: DatabaseAdapter, queries) -> dict:
+    """For an answer: {"used": [...]}, when the source has several schemas."""
+    return {"used": schemas_read(adapter, queries)} if ctx.several else {}
+
+
 class SqlQueryService:
     def __init__(self, repo=datasource_repo, llm: LlmClient | None = None):
         self.repo = repo
@@ -210,7 +243,8 @@ class SqlQueryService:
     # ── semantic layer ────────────────────────────────────────────────────
 
     @staticmethod
-    def get_semantic_layer(adapter: DatabaseAdapter, yaml_text: str, cache_key: str | None = None) -> SemanticContext:
+    def get_semantic_layer(adapter: DatabaseAdapter, yaml_text: str, cache_key: str | None = None, schemas=None) -> SemanticContext:
+        """schemas: the person's choice. A source with several needs one, so no way to the AI can leave it out."""
         live = with_fields(adapter, live_schema(adapter, cache_key), yaml_text)
         ds = adapter.default_schema()
         if not yaml_text or not (cat := catalog.present(catalog.parse(yaml_text), live, ds))["tables"]:
@@ -219,7 +253,11 @@ class SqlQueryService:
             cat, live, ds, lambda: _or_nothing(adapter, structure.views, {}), adapter.sqlglot_dialect,
             lambda: {r["name"] for r in _or_nothing(adapter, structure.routines, [])} if adapter.sqlglot_dialect else set()))
         cat = personal.with_marks(cat, p)
-        ctx = SemanticContext(personal=p, catalog=cat, live=live, default_schema=ds, allowed=allowed_tables(adapter, cat),
+        tables = [t for t in live if catalog.table_key(t, ds) in cat["tables"]]
+        chosen, several = _chosen(tables, schemas, "schema" if adapter.sqlglot_dialect else "database"), len({t.schema for t in tables}) > 1
+        if len(keys := {catalog.table_key(t, ds) for t in tables if t.schema in chosen}) < len(cat["tables"]):
+            cat = catalog.within(cat, keys)
+        ctx = SemanticContext(personal=p, several=several, catalog=cat, live=live, default_schema=ds, allowed=allowed_tables(adapter, cat),
                               schema_text=("" if ds or adapter.sqlglot_dialect else SEVERAL) + catalog.render(cat, live, ds), glossary_text=catalog.glossary(cat))
         if cat.get("verified_queries"):  # one on a table that is not selected, or on what is gone, is no example
             ctx.catalog = {**cat, "verified_queries": [v for v in verified_of(cat) if fits(ctx, adapter.sqlglot_dialect, v["sql"])]}
@@ -246,13 +284,14 @@ class SqlQueryService:
     # ── use cases ─────────────────────────────────────────────────────────
 
     def query(self, tenant_id: str, ds_id: str, question: str, history: list[dict] | None = None,
-              execute: bool = True, summarize: bool = True, user: str | None = None, send_to: dict | None = None) -> dict:
+              execute: bool = True, summarize: bool = True, user: str | None = None, send_to: dict | None = None,
+              schemas: list[str] | None = None) -> dict:
         """Plain-English question -> SQL -> rows -> short answer."""
         ds, adapter = self.ready(tenant_id, ds_id)
         if ask := choose_model(ds, question, send_to):
             return ask
         with self.watch(ds):
-            ctx = self.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
+            ctx = self.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}", schemas)
             res = self.answer(tenant_id, ds, adapter, ctx, question, history or [], execute, summarize)
         if res["status"] == "ok":
             self.answered(ds)
@@ -286,25 +325,53 @@ class SqlQueryService:
             self.repo.log_query(tenant_id, ds_id, user, None, res.get("sql"), "ok", res.get("rowCount"), res.get("elapsedMs"))
         return res
 
-    def suggestions(self, tenant_id: str, ds_id: str) -> dict:
+    def suggestions(self, tenant_id: str, ds_id: str, schemas: list[str] | None = None) -> dict:
         """Starter questions without the AI and without the database: verified ones, those the AI suggested earlier, and
-        some made here from the names of the tables and columns."""
+        some made here from the names of the tables and columns. schemas: only about these."""
         ds = self.get_database(tenant_id, ds_id)
         cat = catalog.parse(ds.semantic_yaml) if ds.semantic_yaml else {}
+        if schemas and cat:
+            adapter = self.get_connection(ds.connector, ds.connection)
+            cat = catalog.within(cat, {k for k in cat["tables"] if catalog.schema_of(k, adapter.default_schema()) in schemas})
+            cat["verified_queries"] = [v for v in verified_of(cat) if self._reads_only(adapter, v["sql"], schemas)]
         verified = [v["question"] for v in verified_of(cat)]
         topics = [{"name": "Verified", "questions": verified[:4]}] if verified else []
-        kept = datasource_repo.suggestions(ds_id, _version(ds))
+        kept = datasource_repo.suggestions(ds_id, _version(ds, schemas))
         return {"topics": topics + (kept or catalog.starters(cat)), "fromAi": bool(kept)}
 
-    def suggest(self, tenant_id: str, ds_id: str) -> dict:
+    @staticmethod
+    def _reads_only(adapter: DatabaseAdapter, query, schemas: list[str]) -> bool:
+        try:
+            return set(schemas_read(adapter, [query])) <= set(schemas)
+        except Exception:  # what cannot be read is no example
+            return False
+
+    def fill_used(self, tenant_id: str, ds_id: str, messages: list[dict]) -> None:
+        """Answers from before the app kept it: which schemas they used, as far as their query and the source of today say."""
+        old = [m["result"] for m in messages if isinstance(m.get("result"), dict) and m["result"].get("sql") and not m["result"].get("sources") and "used" not in m["result"]]
+        if not old:
+            return
+        try:
+            ds = self.get_database(tenant_id, ds_id)
+            there, adapter = {t.partition(".")[0] for t in ds.tables}, self.get_connection(ds.connector, ds.connection)
+        except ConnectorError:
+            return
+        for r in old if len(there) > 1 else []:
+            try:
+                if set(found := schemas_read(adapter, [r["sql"]])) <= there:
+                    r["used"] = found
+            except Exception:  # it stays unknown
+                continue
+
+    def suggest(self, tenant_id: str, ds_id: str, schemas: list[str] | None = None) -> dict:
         """Asks the AI for starter questions, when the person clicks for it. They are kept until the business context changes."""
         ds = self.get_database(tenant_id, ds_id)
         model = consent.own_model(ds.name, ds.settings)
         adapter = self.get_connection(ds.connector, ds.connection)
         with self.watch(ds):
-            ctx = self.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
-        datasource_repo.keep_suggestions(ds_id, _version(ds), self.generator.suggest(tenant_id, ctx, adapter.dialect_name, model))
-        return self.suggestions(tenant_id, ds_id)
+            ctx = self.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}", schemas)
+        datasource_repo.keep_suggestions(ds_id, _version(ds, schemas), self.generator.suggest(tenant_id, ctx, adapter.dialect_name, model))
+        return self.suggestions(tenant_id, ds_id, schemas)
 
     # ── pipeline ──────────────────────────────────────────────────────────
 
@@ -336,6 +403,7 @@ class SqlQueryService:
                 if execute:
                     result.update(query.cover(run_capped(adapter, query.run, max_rows, timeout_ms)))
                     result["assumptions"] = [*(result["assumptions"] or []), *query.said(result)]
+                    result.update(used_schemas(ctx, adapter, [safe]))
                     result["status"] = "ok"
                 else:
                     adapter.explain(query.run)

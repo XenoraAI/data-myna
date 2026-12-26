@@ -30,7 +30,7 @@ from repository import db, match_repo
 from security import sql_guard
 from security.personal import CLEAN, MASK, Checked, Personal, level
 from semantic import catalog
-from service.sql_query_service import SqlQueryService, checked, fits, limits, may_send, run_capped, told
+from service.sql_query_service import EVERY, SqlQueryService, checked, fits, limits, may_send, run_capped, told, used_schemas
 
 logger = get_logger(__name__)
 MAX_CHARS = 200_000_000  # ponytail: measured after a source was read; count while reading if someone runs out of memory
@@ -106,20 +106,20 @@ class CrossService:
         if left[0] == right[0]:
             raise ConnectorError("BAD_MATCH", "Match a column of one source with a column of another.")
         for ds_id, column in (left, right):
-            if column not in self._source(tenant_id, ds_id, set()).columns:
+            if column not in self._source(tenant_id, ds_id, set(), EVERY).columns:
                 raise ConnectorError("BAD_MATCH", f"There is no column {column} in the selected tables.")
         match_repo.add(left, right)
 
-    def _source(self, tenant_id: str, ds_id: str, taken: set[str]) -> Source:
+    def _source(self, tenant_id: str, ds_id: str, taken: set[str], schemas=None) -> Source:
         try:
             ds, adapter = self.queries.ready(tenant_id, ds_id)
         except NotFound as e:
             raise ConnectorError("SOURCE_GONE", "One of these data sources was removed.", "Start a new question.") from e
         with _naming(ds), self.queries.watch(ds):
             try:
-                ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}")
+                ctx = self.queries.get_semantic_layer(adapter, ds.semantic_yaml, f"{tenant_id}:{ds_id}", schemas)
             except ConnectorError as e:
-                raise ConnectorError(e.code, f"{ds.name}: {e.message}", e.hint) from e if e.code == "NO_TABLES" else e
+                raise ConnectorError(e.code, f"{ds.name}: {e.message}", e.hint) from e if e.code in ("NO_TABLES", "CHOOSE_SCHEMAS") else e
         name = re.sub(r"[^a-z0-9]+", "_", ds.name.lower()).strip("_")[:30] or "source"
         name = f"s_{name}_rows" if name[0].isdigit() else f"{name}_rows"  # never a reserved word
         while name in taken:
@@ -130,11 +130,11 @@ class CrossService:
     # ── the question ──────────────────────────────────────────────────────
 
     def query(self, tenant_id: str, ids: list[str], question: str, history: list[dict] | None = None, user: str | None = None,
-              send_to: dict | None = None) -> dict:
+              send_to: dict | None = None, schemas: dict[str, list[str]] | None = None) -> dict:
         if not 2 <= len(ids) <= 3 or len(set(ids)) < len(ids):
             raise ConnectorError("BAD_SOURCES", "Choose two or three different data sources.")
         t0, taken = time.perf_counter(), set()
-        sources = [self._source(tenant_id, i, taken) for i in ids]
+        sources = [self._source(tenant_id, i, taken, (schemas or {}).get(i)) for i in ids]
         there = {(s.ds.id, c) for s in sources for c in s.columns}
         known = {m for m in match_repo.ends(ids) if m <= there}  # the others wait for a table that is not there now
         model, ask = consent.choose([s.ds for s in sources], send_to)
@@ -264,7 +264,7 @@ class CrossService:
             last = Personal(tables, "main").check(safe, "duckdb")
             rows = last.cover(run_capped(joined, last.run, config.SQL_MAX_ROWS, config.SQL_TIMEOUT_MS))
         return {"sql": safe, **rows, "said": last.said(rows), "matched": matched, "sources": [
-            {"id": s.ds.id, "name": s.ds.name, "table": s.table, "sql": sql, "rowCount": r["rowCount"], "elapsedMs": r["elapsedMs"], "cut": r["truncated"]}
+            {"id": s.ds.id, "name": s.ds.name, "table": s.table, "sql": sql, "rowCount": r["rowCount"], "elapsedMs": r["elapsedMs"], "cut": r["truncated"], **used_schemas(s.ctx, s.adapter, [sql])}
             for s, sql, r in parts]}, advice
 
     @staticmethod
