@@ -63,7 +63,7 @@ export function AddSource() {
     currentSource.set(made.id);
     newQuery.set({ n: newQuery.get().n + 1, sql: "", source: made.id }); // the SQL Editor opens on it next time, not on the last tab
     toast(made.enrichError ? "Connected, but the AI descriptions failed" : "Data source added", !!made.enrichError);
-    view.set(hasAi ? { name: "ask", chat: null } : { name: "sources", id: made.id });
+    view.set(hasAi ? { name: "ask", chat: null } : { name: "sources" }); // the list offers the SQL Editor and the settings
   });
 
   const nav = <button type="button" onClick={back} disabled={busy} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted hover:bg-hover hover:text-ink"><ArrowLeft className="size-4" />{kind ? "Back" : "Data sources"}</button>;

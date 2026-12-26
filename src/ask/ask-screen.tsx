@@ -1,11 +1,12 @@
-import { FileCode2, Pencil, RotateCcw, Sparkles } from "lucide-react";
+import { ChevronDown, FileCode2, Pencil, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, toError, uid, type ApiError, type Datasource, type Starters } from "@/lib/api";
 import { askIn, openChat, othersOf, sendToOf, stop, STOPPED, useOpenChats, voteOn } from "@/lib/chats";
 import type { Message } from "@/lib/nlsql/types";
 import { ai, chats, currentSource, goneName, loadSources, modelGone, openInEditor, sources, toastError, view } from "@/lib/state";
+import { openings } from "@/sources/openings";
 import { Header } from "@/ui/header";
-import { Button, ErrorNote, IconButton, Spinner, useAction } from "@/ui/primitives";
+import { Button, ErrorNote, IconButton, Menu, Spinner, useAction } from "@/ui/primitives";
 import { modelName } from "./across";
 import { ResultCard } from "./result-card";
 import { Steps } from "./steps";
@@ -190,5 +191,6 @@ export function AskScreen({ chat, at }: { chat: string | null; at?: string }) {
 }
 
 const StatusLine = ({ source }: { source: Datasource }) => (
-  <button type="button" onClick={() => view.set({ name: "sources", id: source.id })} className="rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink">{source.name}</button>
+  <Menu align="end" groups={[{ items: openings(source) }]} trigger={
+    <button type="button" className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink data-[state=open]:bg-hover"><span className="max-w-60 truncate">{source.name}</span><ChevronDown className="size-3 shrink-0" /></button>} />
 );

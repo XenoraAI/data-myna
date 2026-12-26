@@ -478,7 +478,7 @@ test("add a CSV file and change a data source", async () => {
   await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
   await nav("Data sources");
   await shot("12-sources");
-  await page.getByRole("button", { name: /Shop Visits/ }).click();
+  await page.getByRole("button", { name: /^Settings for .*Shop Visits/ }).click();
   await page.getByRole("tab", { name: "Business context" }).click();
   await expect(page.getByLabel("Business context").last()).toContainText("shop_visits");
   await shot("13-context");
@@ -496,6 +496,111 @@ test("add a CSV file and change a data source", async () => {
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByRole("status")).toContainText("Nothing is listening on localhost port 1. Check that PostgreSQL is running.");
   await shot("14-connect-failed");
+});
+
+test("a data source asks what to open", async () => {
+  const main = page.getByRole("main"), row = main.getByRole("listitem").filter({ hasText: "Shop Visits" });
+  const settings = page.getByRole("heading", { name: "Shop Visits", exact: true });
+  await nav("Data sources");
+  // The row itself: the same three, and nothing opens before one is chosen.
+  await row.getByRole("button", { name: /^Shop Visits/ }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["New question", "SQL Editor", "Settings"]);
+  await shot("80-source-menu");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Data sources" })).toBeVisible();
+  // With the keyboard alone.
+  await expect(row.getByRole("button", { name: /^Shop Visits/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "New question" })).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitem", { name: "Settings" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(settings).toBeVisible();
+  await expect(main.getByRole("button", { name: "New question" })).toBeVisible();
+  await shot("81-source-settings");
+  // Another source was chosen before: the button of this one decides.
+  await nav("New question");
+  await main.locator("button[aria-haspopup=menu]").first().click();
+  await page.getByRole("menuitemcheckbox").or(page.getByRole("menuitem")).filter({ hasText: "Sample shop" }).first().click();
+  await nav("Data sources");
+  await page.getByRole("button", { name: "New question about Shop Visits" }).click();
+  await expect(page.getByPlaceholder("Ask about Shop Visits")).toBeFocused();
+  await nav("Data sources");
+  const before = await page.evaluate(() => JSON.parse(localStorage.getItem("editor-tabs")!).list.length);
+  await page.getByRole("button", { name: "SQL Editor for Shop Visits" }).click();
+  await expect(page.getByLabel("Query", { exact: true })).toBeVisible();
+  const open = await page.evaluate(() => { const t = JSON.parse(localStorage.getItem("editor-tabs")!); return { n: t.list.length, sql: t.list.at(-1).sql, last: t.list.at(-1).id === t.active }; });
+  expect(open).toEqual({ n: before + 1, sql: "", last: true });
+  await expect(page.getByRole("button", { name: "shop_visits", exact: true })).toBeVisible();
+  // The name above a chat.
+  await page.getByRole("complementary").getByRole("button", { name: "Revenue by month", exact: true }).click();
+  await main.getByRole("button", { name: "Sample shop", exact: true }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["New question", "SQL Editor", "Settings"]);
+  await shot("82-chat-source-menu");
+  await page.keyboard.press("Escape");
+  // What a source can be like, in the smallest window, light and dark.
+  const list = page.waitForResponse((r) => r.url().endsWith("/datasources") && r.request().method() === "GET");
+  await page.reload();
+  const all = await (await list).json();
+  const like = (i: number, change: object) => ({ ...all[0], id: `x${i}`, ...change });
+  await page.route((u) => u.pathname.endsWith("/datasources"), (route) => route.fulfill({ json: [...all,
+    like(1, { name: "Orders of all shops in the northern region since the year 2019, copied every night", connector: "mongodb", location: "reporting.internal.example.com:27017/orders_of_all_shops_and_every_warehouse" }),
+    like(2, { name: "Payroll", connector: "postgres", location: "db.example.com:5432/payroll", locked: true }),
+    like(3, { name: "Old stock", status: "Needs attention", tablesSelected: 0, rowsApprox: 0, statusMessage: "Choose tables for questions: the ones that were chosen are gone." }),
+    like(4, { name: "Web shop", connector: "mysql", location: "shop.example.com:3306/shop", status: "Error", statusMessage: "Nothing is listening on shop.example.com port 3306. Check that MySQL is running" })] }));
+  const size = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], was = w.getSize(); w.setSize(880, 560); return was; });
+  await page.reload();
+  await nav("Data sources");
+  await expect(page.getByRole("button", { name: "New question about Payroll" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "SQL Editor for Payroll" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Settings for Payroll" })).toBeEnabled();
+  await expect(main.getByText("Enter it again in Settings, under Connection.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New question about Old stock" })).toBeDisabled(); // no tables to ask about
+  await expect(page.getByRole("button", { name: "SQL Editor for Old stock" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "New question about Web shop" })).toBeEnabled(); // the server may be back
+  await expect(main.getByText("port 3306. Check that MySQL is running. Open Settings to fix it.")).toBeVisible();
+  expect(await main.evaluate((el) => [...el.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== "hidden" && x.clientWidth > 0 && getComputedStyle(x).display !== "inline").length)).toBe(0);
+  await shot("83-sources-small");
+  await main.getByRole("button", { name: /^Payroll/ }).click();
+  await expect(page.getByRole("menuitem", { name: "New question" })).toHaveText("New questionNeeds its password");
+  await page.keyboard.press("Escape");
+  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), size);
+  await shot("84-sources");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await shot("85-dark-sources");
+  await main.getByRole("button", { name: /^Web shop/ }).click();
+  await shot("86-dark-source-menu");
+  await page.keyboard.press("Escape");
+  await page.unrouteAll();
+  // Without an AI model the SQL Editor opens as always, and a new question says what is missing.
+  await page.route((u) => u.pathname.endsWith("/settings"), async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: { ...(await r.json()), defaultModel: null } }); });
+  await page.reload();
+  await nav("Data sources");
+  await page.getByRole("button", { name: "New question about Shop Visits" }).click();
+  await expect(page.getByText("Questions need an AI model.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add an API key" })).toBeVisible();
+  await nav("Data sources");
+  await page.getByRole("button", { name: "SQL Editor for Shop Visits" }).click();
+  await expect(page.getByLabel("Query", { exact: true })).toBeVisible();
+  // A source that is added now ends at the same choice, not in its settings.
+  const csv = path.join(userData, "till.csv");
+  writeFileSync(csv, "day,sum\n2026-01-01,12\n");
+  await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, csv);
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await page.getByRole("button", { name: "Add data source" }).click();
+  await expect(page.getByRole("button", { name: "SQL Editor for till" })).toBeVisible();
+  await page.unrouteAll();
+  await page.reload();
+  await nav("Data sources");
+  await page.getByRole("button", { name: "Settings for till" }).click();
+  await choose("More", "Delete");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete data source" }).click();
+  await expect(page.getByRole("button", { name: "Settings for Shop Visits" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings for till" })).toHaveCount(0);
 });
 
 test("loaded files are a SQL database: edit, make tables, load again, undo", async () => {
@@ -558,7 +663,7 @@ test("loaded files are a SQL database: edit, make tables, load again, undo", asy
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(results.locator("tbody td:nth-child(2)")).toHaveText([String(n)]);
     await nav("Data sources");
-    await page.getByRole("button", { name: /Warehouse/ }).click();
+    await page.getByRole("button", { name: /^Settings for .*Warehouse/ }).click();
   };
   await stocked(1);
   await expect(page.getByText("Changed in the SQL Editor")).toHaveCount(1);
@@ -609,7 +714,7 @@ test("describe with AI goes to Business context", async () => {
   await page.getByRole("button", { name: "Add data source" }).click();
   await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
   await nav("Data sources");
-  await page.getByRole("button", { name: /slow moves/ }).click();
+  await page.getByRole("button", { name: /^Settings for .*slow moves/ }).click();
   const context = page.getByRole("tab", { name: "Business context" });
   await page.getByRole("button", { name: "Describe tables with AI" }).click();
   await expect(context).toHaveAttribute("aria-selected", "true", { timeout: 1000 });
@@ -621,7 +726,7 @@ test("describe with AI goes to Business context", async () => {
   // Another screen, and back: it goes on, once, and the result is there.
   await nav("New question");
   await nav("Data sources");
-  await page.getByRole("button", { name: /slow moves/ }).click();
+  await page.getByRole("button", { name: /^Settings for .*slow moves/ }).click();
   await expect(context).toHaveAttribute("aria-selected", "true");
   await expect(page.getByText(/^New descriptions were added and saved/)).toBeVisible();
   await expect(page.getByLabel("Business context").last()).toContainText("How many were moved.");
@@ -665,7 +770,7 @@ test("one question about two data sources", async () => {
   await page.getByRole("button", { name: "Add data source" }).click();
   await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
   await nav("Data sources");
-  await page.getByRole("button", { name: /Targets 2026/ }).click();
+  await page.getByRole("button", { name: /^Settings for .*Targets 2026/ }).click();
   await page.getByRole("tab", { name: "Answers" }).click();
   await page.getByLabel("Currency").selectOption("INR"); // as the sample shop
   await page.getByRole("button", { name: "Save" }).click();
@@ -717,7 +822,7 @@ test("one question about two data sources", async () => {
   await expect(page.getByLabel("Query", { exact: true })).toContainText("category_targets");
   await choose("Targets 2026", "Sample shop"); // the next steps start from there
   await nav("Data sources");
-  await page.getByRole("button", { name: /Targets 2026/ }).click();
+  await page.getByRole("button", { name: /^Settings for .*Targets 2026/ }).click();
   await page.getByRole("tab", { name: "Business context" }).click();
   await expect(page.getByRole("heading", { name: "Matches with other sources" })).toBeVisible();
   await page.getByRole("button", { name: /Forget the match/ }).scrollIntoViewIfNeeded();
@@ -743,7 +848,7 @@ test("a real PostgreSQL database", async () => {
   await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
   // From the Tables tab, with a table choice that is not saved yet: it is saved first.
   await nav("Data sources");
-  await page.getByRole("button", { name: /Test database/ }).click();
+  await page.getByRole("button", { name: /^Settings for .*Test database/ }).click();
   const [count, first] = [page.getByText(/^\d+ of \d+ chosen$/), page.getByRole("tabpanel").getByRole("checkbox").nth(1)];
   const before = await count.textContent();
   await first.click();
@@ -800,7 +905,7 @@ test("connect without a database name, choose it, and change it later", async ()
     await page.getByRole("button", { name: "Add data source" }).click();
     await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
     await nav("Data sources");
-    await page.getByRole("button", { name: /Picked/ }).click();
+    await page.getByRole("button", { name: /^Settings for .*Picked/ }).click();
     await page.getByRole("tab", { name: "Connection" }).click();
     await page.getByRole("button", { name: "Choose from the server" }).click();
     await page.getByRole("dialog").getByRole("radio", { name: "dm_walk_pick" }).check();
@@ -826,7 +931,7 @@ test("changes: confirmed one by one, refused while Read-only is on, and rows edi
   await page.keyboard.press("ControlOrMeta+Enter"); // no switch first: it asks
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await nav("Data sources");
-  await page.getByRole("button", { name: /Test database/ }).click();
+  await page.getByRole("button", { name: /^Settings for .*Test database/ }).click();
   await page.getByRole("tab", { name: "Connection" }).click();
   const readOnly = page.getByRole("checkbox", { name: /^Read-only/ });
   await expect(readOnly).not.toBeChecked();

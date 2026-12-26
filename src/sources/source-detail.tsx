@@ -1,11 +1,11 @@
 import { APP_NAME } from "@/lib/name";
-import { ArrowLeft, FileSpreadsheet, MoreHorizontal, Pencil, RefreshCw, Undo2, Sparkles, FileCode2, Trash2, X } from "lucide-react";
+import { ArrowLeft, FileSpreadsheet, MoreHorizontal, Pencil, RefreshCw, Undo2, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { YamlEditor } from "@/editor/code";
 import { api, toError, type ApiError, type Connection, type DatasourceDetail, type FilePreview, type Schema, type TestResult } from "@/lib/api";
 import { CURRENCIES } from "@/lib/nlsql/format";
 import { cannotChange, isReadOnly, TurnOffReadOnly } from "@/editor/confirm-changes";
-import { ai, currentSource, goneName, keys, loadSources, modelGone, openInEditor, toast, toastError, view } from "@/lib/state";
+import { ai, goneName, keys, loadSources, modelGone, toast, toastError, view } from "@/lib/state";
 import { Page } from "@/ui/header";
 import { Button, Checkbox, Confirm, cx, Dialog, ErrorNote, Field, IconButton, Input, Menu, Select, Spinner, StatusDot, useAction } from "@/ui/primitives";
 import { Matches } from "@/ask/across";
@@ -14,6 +14,7 @@ import { ConnectionForm, TestSteps, userMissing } from "./connection-form";
 import { FilePicker, filesReady, toItems } from "./file-picker";
 import { describe as startDescribing, forgetJob, jobs, stopDescribing } from "./describing";
 import { emptyConnection, kindName } from "./kinds";
+import { openings } from "./openings";
 import { TablePicker } from "./table-picker";
 
 type Tabs = "data" | "context" | "connection" | "answers";
@@ -265,7 +266,7 @@ export function SourceDetail({ id }: { id: string }) {
     <Page back={back} title={s.name}
       text={<span className="flex items-center gap-2"><StatusDot status={s.status} />{s.status}, {kindName(s.connector)}, <span className="selectable truncate">{s.location}</span></span>}
       actions={<div className="flex items-center gap-1.5">
-        <Button icon={FileCode2} onClick={() => { currentSource.set(id); openInEditor(id, ""); }}>Open in SQL Editor</Button>
+        {openings(s).slice(0, 2).map((o) => <Button key={o.label} icon={o.icon} disabled={o.disabled} onClick={o.onSelect}>{o.label}</Button>)}
         <Menu align="end" trigger={<button type="button" aria-label="More" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink"><MoreHorizontal className="size-4" /></button>} groups={[
           { items: [{ label: files ? "Load the files again" : "Read the tables again", icon: RefreshCw, disabled: busy, onSelect: () => { load(async (lose) => { const n = await api.refreshSource(id, lose); done(n, n.status !== "Connected" ? undefined : files ? "Files loaded again" : "Up to date"); }).catch(toastError); } },
             { label: "Rename", icon: Pencil, onSelect: () => { setName(s.name); setDialog("rename"); } }] },
