@@ -56,7 +56,7 @@ The installers are not signed with a paid certificate, so your system warns you.
 
 <img src="docs/approve-app.webp" width="640" alt="Privacy &amp; Security in the macOS System Settings. Under Security, a line says that an app was blocked to protect your Mac, with the button Open Anyway.">
 
-*This picture shows another app, Weavit UI. For DataMyna the window looks the same, with its own name.*
+*This picture shows another app. For DataMyna the window looks the same, with its own name.*
 
 **Windows:** when "Windows protected your PC" appears, choose **More info**, then **Run anyway**. On a company computer, or with Smart App Control turned on, Windows may not offer this. Please do not turn that protection off for this app.
 
