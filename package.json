@@ -35,7 +35,7 @@
     "@codemirror/language": "^6.13.1",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.4",
+    "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.5",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
@@ -50,13 +50,13 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "lucide-react": "^1.95.0",
-    "radix-ui": "^1.9.1",
+    "lucide-react": "^1.96.0",
+    "radix-ui": "^1.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.6"
   },
   "build": {
     "appId": "app.datamyna.desktop",
